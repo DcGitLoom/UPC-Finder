@@ -16,6 +16,7 @@ If it is fresh produce, return its common English name and whether it is organic
 Otherwise, read the brand, product name, size and variant from the package.
 Canadian packages are often bilingual: use the English words only.
 Give the size as printed, metric first (for example "284 mL" or "400 g").
+For multipacks give the count and the size of one item, for example "12 x 355 mL".
 Reply only with JSON:
 {"type": "produce" | "packaged", "name": "", "brand": "",
  "size": "", "variant": "", "organic": true | false,

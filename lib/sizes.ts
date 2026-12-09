@@ -27,6 +27,16 @@ export function parseSize(text: string): Measure[] {
     out.push({ dim: "mass", value: Number(m[1]) * MASS.lb + Number(m[2]) * OZ_G });
   }
   s = s.replace(compound, " ");
+  // Multipacks: "12 x 355 mL" is a pack of 12 holding 4.26 L, never a single 355 mL can
+  // (and never a 24-pack of the same cans: each pack size has its own UPC).
+  const multipack = /(\d+)\s*[x×]\s*(\d+(?:\.\d+)?)\s*(fl\.?\s*oz|oz|[a-z]+)\b/g;
+  for (const m of s.matchAll(multipack)) {
+    const count = Number(m[1]);
+    const each = parseSize(`${m[2]} ${m[3]}`);
+    if (count < 2 || each.length === 0) continue;
+    out.push({ dim: "count", value: count }, ...each.map((e) => ({ dim: e.dim, value: e.value * count })));
+  }
+  s = s.replace(multipack, " ");
   for (const m of s.matchAll(/(\d+(?:\.\d+)?)\s*(fl\.?\s*oz|fluid\s+ounces?|oz|ounces?|[a-z]+)\b/g)) {
     const n = Number(m[1]);
     const unit = m[2].replace(/\s+/g, " ");

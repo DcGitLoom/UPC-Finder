@@ -50,6 +50,14 @@ describe("sizes", () => {
     expect(sizesMatch("1 kg", "1000 g")).toBe(true);
     expect(sizesMatch("42 pods", "42 ct")).toBe(true);
   });
+  it("reads multipacks as a pack, not as one item", () => {
+    expect(sizesMatch("12 x 355 mL", "12 x 355ml")).toBe(true);
+    expect(sizesMatch("12 x 355 mL", "4.26 L")).toBe(true);
+    expect(sizesMatch("12 x 355 mL", "24 x 355ml")).toBe(false);
+    expect(sizesMatch("12 x 355 mL", "355 mL")).toBe(false);
+    expect(sizesMatch("6 × 710 mL", "6 x 710ml")).toBe(true);
+  });
+
   it("does not match different sizes", () => {
     expect(sizesMatch("10.8 oz", "18.8 oz")).toBe(false);
     expect(sizesMatch("436 g", "430 g")).toBe(false); // US vs Canadian box

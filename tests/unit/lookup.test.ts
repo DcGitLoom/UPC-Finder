@@ -118,6 +118,28 @@ describe("pickPackaged", () => {
     expect(isCanadianCode(canadianEan.code)).toBe(true);
   });
 
+  // Real case (Dec 2026): a Diet Coke 12-pack. Both Canadian listings have no
+  // size, one has no brand: the app can't tell which is the 12-pack, so it lists both.
+  const dietCoke = product({ brand: "Coca-Cola", name: "Diet Coke", variant: "Diet", size: "12 x 355 mL" });
+  const COKES = [
+    { ...cand("0067000104039", "Diet coke", "Coca-Cola", ""), canada: true },
+    { ...cand("0067000104848", "Diet Coke", "", ""), canada: true },
+    { ...cand("0067000010132", "Coke diet 24 x355ml", "Coca-Cola", "24 x 355ml"), canada: true },
+  ];
+
+  it("lists every possible code when no listing confirms the pack size", () => {
+    const r = pickPackaged(dietCoke, COKES);
+    expect(r.kind).toBe("choices");
+    expect(r.kind === "choices" && r.options.map((o) => o.code.value).sort()).toEqual(["067000104039", "067000104848"]);
+  });
+
+  it("finds the 12-pack when a listing gives its size, and never the 24-pack", () => {
+    const listed = { ...cand("0067000104848", "Diet Coke", "Coca-Cola", "12 x 355 mL"), canada: true };
+    const r = pickPackaged(dietCoke, [listed, COKES[2]]);
+    expect(r.kind === "found" && r.option.code.value).toBe("067000104848");
+    expect(pickPackaged(product({ ...dietCoke, size: "4.26 L" }), [listed]).kind).toBe("found");
+  });
+
   it("only gives a list (never 'found') when no brand was read", () => {
     const r = pickPackaged(product({ name: "Honey Nut Cheerios", size: "10.8 oz" }), CHEERIOS);
     expect(r.kind).toBe("choices");

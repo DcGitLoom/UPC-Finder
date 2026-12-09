@@ -87,6 +87,8 @@ export function pickPackaged(product: Product, candidates: Candidate[]): Package
         extra: words(c.name).filter((w) => !said.has(w) && !/^\d/.test(w)).length,
         // The AI's brand is in the listing, or one of the listing's brands is in what the AI read
         // ("Kraft Dinner" on the box, "Kraft" in the database).
+        // A listing with no brand at all can only be offered to check, never "found".
+        noBrand: c.brand.trim() === "",
         brandOk:
           brand.length > 0 &&
           (coverage(brand, have) === 1 ||
@@ -100,7 +102,7 @@ export function pickPackaged(product: Product, candidates: Candidate[]): Package
     .filter(
       (s) =>
         s.nameScore >= NAME_COVERAGE &&
-        (brand.length === 0 || s.brandOk) &&
+        (brand.length === 0 || s.brandOk || s.noBrand) &&
         // Every word of the flavour or type the AI read must be in the listing:
         // "Grilled Cheese & Tomato" soup is not "Tomato" soup.
         s.variantScore === 1 &&
@@ -110,7 +112,7 @@ export function pickPackaged(product: Product, candidates: Candidate[]): Package
   if (scored.length === 0) return { kind: "none" };
 
   const source = scored[0].c.source;
-  const exact = scored.filter((s) => s.sizeOk);
+  const exact = scored.filter((s) => s.sizeOk && (s.brandOk || brand.length === 0));
   // A matching size wins; listings with no size can only be offered to check.
   let pool = exact.length > 0 ? exact : scored;
   // The store is in Canada: prefer listings sold in Canada, then Canadian codes
