@@ -17,6 +17,7 @@ Otherwise, read the brand, product name, size and variant from the package.
 Canadian packages are often bilingual: use the English words only.
 Give the size as printed, metric first (for example "284 mL" or "400 g").
 For multipacks give the count and the size of one item, for example "12 x 355 mL".
+"variant" is the flavour, scent, colour or type (for example "Grilled Cheese & Tomato"), never a seasonal or promotional package design.
 Reply only with JSON:
 {"type": "produce" | "packaged", "name": "", "brand": "",
  "size": "", "variant": "", "organic": true | false,
@@ -55,6 +56,20 @@ const GEMINI_SCHEMA = {
 
 export type ImageMime = "image/jpeg" | "image/png" | "image/webp";
 export type ImageInput = { base64: string; mimeType: ImageMime };
+/** One photo, or two of the same product from different sides (a retake keeps the first). */
+export type Photos = ImageInput | ImageInput[];
+
+export const TWO_PHOTOS_NOTE =
+  "There are two photos of the same product from different sides. Combine what you can read on each.";
+
+function photoList(photos: Photos): ImageInput[] {
+  return Array.isArray(photos) ? photos : [photos];
+}
+
+/** The prompt, plus a note when there are two photos. */
+export function promptFor(photos: Photos): string {
+  return photoList(photos).length > 1 ? `${PROMPT}\n${TWO_PHOTOS_NOTE}` : PROMPT;
+}
 
 /** The provider's DAILY quota is used up. Falls back to the other provider. */
 export class AiLimitError extends Error {}
@@ -68,7 +83,7 @@ export class AiBadReplyError extends Error {}
 export type ProviderName = "gemini" | "claude";
 export type Provider = {
   name: ProviderName;
-  describe: (image: ImageInput) => Promise<Product>;
+  describe: (photos: Photos) => Promise<Product>;
 };
 
 export type DescribeResult =
@@ -159,7 +174,7 @@ export function errorReason(error: unknown): string {
   return match ? `: ${match[1]}` : "";
 }
 
-type GeminiCall = (image: ImageInput) => Promise<string | undefined>;
+type GeminiCall = (photos: Photos) => Promise<string | undefined>;
 export type GeminiDeps = { call?: GeminiCall; sleep?: (ms: number) => Promise<void> };
 
 const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -174,7 +189,7 @@ export function geminiProvider(apiKey: string, model: string, deps: GeminiDeps =
   const call = deps.call ?? geminiCall(apiKey, model);
   const sleep = deps.sleep ?? realSleep;
 
-  async function attempt(image: ImageInput, retried: boolean): Promise<string | undefined> {
+  async function attempt(image: Photos, retried: boolean): Promise<string | undefined> {
     try {
       return await call(image);
     } catch (e) {
@@ -212,14 +227,14 @@ export function geminiProvider(apiKey: string, model: string, deps: GeminiDeps =
 function geminiCall(apiKey: string, model: string): GeminiCall {
   // v1beta: the Interactions API only takes image input (and the "-latest" model alias) there.
   const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
-  return async (image) => {
+  return async (photos) => {
     const interaction = await ai.interactions.create(
       {
         model,
         store: false, // don't keep the conversation on Google's side
         input: [
-          { type: "text", text: PROMPT },
-          { type: "image", data: image.base64, mime_type: image.mimeType },
+          { type: "text", text: promptFor(photos) },
+          ...photoList(photos).map((p) => ({ type: "image" as const, data: p.base64, mime_type: p.mimeType })),
         ],
         response_format: {
           type: "text",
@@ -251,11 +266,11 @@ export function claudeProvider(apiKey: string, model: string): Provider {
             {
               role: "user",
               content: [
-                {
-                  type: "image",
-                  source: { type: "base64", media_type: image.mimeType, data: image.base64 },
-                },
-                { type: "text", text: PROMPT },
+                ...photoList(image).map((p) => ({
+                  type: "image" as const,
+                  source: { type: "base64" as const, media_type: p.mimeType, data: p.base64 },
+                })),
+                { type: "text", text: promptFor(image) },
               ],
             },
           ],
@@ -309,7 +324,7 @@ export type DescribeOptions = {
  */
 export async function describeWith(
   providers: Provider[],
-  image: ImageInput,
+  image: Photos,
   options: DescribeOptions = {},
 ): Promise<DescribeResult> {
   const [main, fallback] = providers;
@@ -340,6 +355,6 @@ export async function describeWith(
 }
 
 /** The only function the rest of the app calls. */
-export function describeProduct(image: ImageInput, options: DescribeOptions = {}): Promise<DescribeResult> {
+export function describeProduct(image: Photos, options: DescribeOptions = {}): Promise<DescribeResult> {
   return describeWith(providersFromEnv(), image, options);
 }

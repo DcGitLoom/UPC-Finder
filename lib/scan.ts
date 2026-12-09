@@ -1,9 +1,9 @@
 import "server-only";
-import { describeProduct, type DescribeOptions, type ImageInput, type Product } from "./ai";
+import { describeProduct, type DescribeOptions, type Photos, type Product } from "./ai";
 import { getCodeCache, isValidCode, type CodeCache } from "./code-cache";
 import { lookupPackaged, type LookupDeps, type PackagedMatch } from "./lookup";
 import { matchPlu, type PluMatch } from "./plu";
-import type { ScanResult } from "./scan-types";
+import type { RetakeReason, ScanResult } from "./scan-types";
 
 /*
  * Photo -> product description (AI) -> code (PLU list or product database).
@@ -15,31 +15,50 @@ export type ScanOptions = DescribeOptions & {
   allowSearch?: LookupDeps["allowSearch"];
 };
 
-export async function scanProduct(image: ImageInput, options: ScanOptions = {}): Promise<ScanResult> {
-  const fake = fakeResult();
+/**
+ * One photo is the first try; two photos (the retake plus the first photo)
+ * is the last try. When the app isn't sure, the first try asks for another
+ * photo and the last try says "not found": it never offers a code it can't confirm.
+ */
+export async function scanProduct(photos: Photos, options: ScanOptions = {}): Promise<ScanResult> {
+  const lastTry = Array.isArray(photos) && photos.length > 1;
+  const fake = fakeResult(process.env, lastTry);
   if (fake) return fake;
 
-  const described = await describeProduct(image, options);
+  const described = await describeProduct(photos, options);
   if (!described.ok) return { status: described.reason };
-  return findCode(described.product, { lookup: (p) => lookupPackaged(p, { allowSearch: options.allowSearch }) });
+  return findCode(described.product, {
+    lookup: (p) => lookupPackaged(p, { allowSearch: options.allowSearch }),
+    lastTry,
+  });
 }
 
 export type FindCodeDeps = {
   cache?: CodeCache;
   lookup?: (product: Product) => Promise<PackagedMatch>;
   plu?: (name: string, variant: string, organic: boolean) => PluMatch;
+  /** The retake: if still unsure, say "not found" instead of asking again. */
+  lastTry?: boolean;
 };
 
 /** AI description -> code. Exported for tests. */
 export async function findCode(product: Product, deps: FindCodeDeps = {}): Promise<ScanResult> {
-  // Not sure what it is: no lookup, no cache. The screen says "Not sure, call the department".
-  if (product.confidence === "low") return { status: "not_found", product };
+  const unsure = (reason: RetakeReason): ScanResult =>
+    deps.lastTry ? { status: "not_found", product } : { status: "retake", product, reason };
+
+  // Not sure what it is: no lookup, no cache.
+  if (product.confidence === "low") return unsure("unclear");
+  // A packaged item can only be confirmed with its brand and size (each size has its own code).
+  if (product.type === "packaged" && !product.brand.trim()) return unsure("label");
+  if (product.type === "packaged" && !product.size.trim()) return unsure("size");
 
   const cache = deps.cache ?? getCodeCache();
   const cached = await cache.get(product).catch(() => null);
   if (cached) return { status: "found", product, ...cached };
 
   const result = product.type === "produce" ? fromPlu(product, deps) : await fromDatabase(product, deps);
+  // No confirmed code: a better photo may help; a list of unconfirmed codes would be a guess.
+  if (result.status === "not_found") return unsure(product.type === "produce" ? "unclear" : "no_match");
 
   if (result.status === "found" && isValidCode(result.code)) {
     const { code, source, match } = result;
@@ -67,7 +86,8 @@ async function fromDatabase(product: Product, deps: FindCodeDeps): Promise<ScanR
     const { code, label, size } = match.option;
     return { status: "found", product, code, source: match.source, match: { label, size } };
   }
-  if (match.kind === "choices") return { status: "choices", product, options: match.options, source: match.source };
+  // Several possible codes, or one the database can't confirm (no size or brand listed):
+  // not shown, because it would be a guess.
   return { status: "not_found", product };
 }
 
@@ -83,9 +103,13 @@ const FAKE_PRODUCT: Product = {
   confidence: "high",
 };
 
-export function fakeResult(env: Record<string, string | undefined> = process.env): ScanResult | null {
+export function fakeResult(env: Record<string, string | undefined> = process.env, lastTry = false): ScanResult | null {
   if (env.NODE_ENV === "production") return null;
   switch (env.SCAN_FAKE) {
+    case "retake":
+      // First photo: ask for another one. Second photo: found.
+      if (!lastTry) return { status: "retake", product: { ...FAKE_PRODUCT, size: "" }, reason: "size" };
+      return fakeResult({ ...env, SCAN_FAKE: "found" });
     case "found":
       // 012345678905 is a made-up test UPC with a valid check digit.
       return {

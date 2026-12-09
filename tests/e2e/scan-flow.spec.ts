@@ -267,6 +267,44 @@ test("one code with no size listed is shown as a code to check", async ({ page }
   await shot(page, "10-check-one");
 });
 
+test("not sure: asks for another photo, then sends both photos together", async ({ page }) => {
+  await unlock(page);
+  const product = { type: "packaged", name: "Diet Coke", brand: "Coca-Cola", size: "", variant: "Diet", organic: false, confidence: "high" };
+  const bodies: string[] = [];
+  await page.route("**/api/scan", (route) => {
+    const body = route.request().postDataBuffer()?.toString("latin1") ?? "";
+    bodies.push(body);
+    // Like the server: one photo is the first try, two photos is the last try.
+    const lastTry = body.includes('name="first_photo"');
+    return route.fulfill({ json: lastTry ? { status: "not_found", product } : { status: "retake", product, reason: "size" } });
+  });
+  await scan(page);
+  await expect(page.getByRole("heading", { name: "Take one more photo" })).toBeVisible();
+  await expect(page.getByText("We couldn't read the size.")).toBeVisible();
+  await expect(page.getByTestId("code")).toHaveCount(0); // never a guessed code
+  await shot(page, "11-retake");
+
+  await page.getByTestId("photo-input").setInputFiles({ name: "side.jpg", mimeType: "image/jpeg", buffer: await makePhoto(page) });
+  await expect(page.getByRole("heading", { name: "No code found" })).toBeVisible();
+  await expect(page.getByText("Not sure. Please call the department.")).toBeVisible();
+  expect(bodies[0]).not.toContain('name="first_photo"');
+  expect(bodies[1]).toContain('name="first_photo"');
+
+  // The next, unrelated scan starts fresh with one photo.
+  await page.getByRole("button", { name: "Scan another" }).waitFor();
+  await page.getByTestId("photo-input").setInputFiles({ name: "next.jpg", mimeType: "image/jpeg", buffer: await makePhoto(page) });
+  await expect(page.getByRole("heading", { name: "Take one more photo" })).toBeVisible();
+  expect(bodies[2]).not.toContain('name="first_photo"');
+
+  // Leaving the retake screen with Back drops the first photo too.
+  await page.goBack();
+  await expect(page.getByRole("button", { name: "Scan product" })).toBeVisible();
+  await scan(page);
+  await expect(page.getByRole("heading", { name: "Take one more photo" })).toBeVisible();
+  expect(bodies).toHaveLength(4);
+  expect(bodies[3]).not.toContain('name="first_photo"');
+});
+
 test("daily limit screen", async ({ page }) => {
   await unlock(page);
   await page.route("**/api/scan", (route) => route.fulfill({ json: { status: "limit" } }));

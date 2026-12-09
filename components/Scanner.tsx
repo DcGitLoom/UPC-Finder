@@ -12,6 +12,7 @@ import type { ScanResponse } from "@/lib/scan-types";
 type View =
   | { kind: "ready" }
   | { kind: "camera_help" }
+  | { kind: "retake"; response: Extract<ScanResponse, { status: "retake" }> }
   | { kind: "loading" }
   | { kind: "result"; response: Extract<ScanResponse, { status: "found" | "choices" | "not_found" }> }
   | { kind: "limit" }
@@ -31,6 +32,8 @@ export default function Scanner() {
   const [camera, setCamera] = useState<CameraPermission>("unknown");
   // The last screen shown, so the browser's Forward button can bring it back.
   const lastScreen = useRef<View | null>(null);
+  // The first photo, kept in memory only while a retake is asked for, so both go together.
+  const firstPhoto = useRef<Blob | null>(null);
 
   // Each screen gets its own history entry (?screen=…), so the browser's and
   // the phone's Back and Forward buttons move between the screens.
@@ -38,8 +41,10 @@ export default function Scanner() {
     if (screenInUrl()) window.history.replaceState(null, "", window.location.pathname); // fresh load
     function onPopState() {
       const saved = lastScreen.current;
-      if (screenInUrl() && saved && screenName(saved) === screenInUrl()) setView(saved);
-      else setView({ kind: "ready" });
+      const restore = screenInUrl() && saved && screenName(saved) === screenInUrl() ? saved : null;
+      // Leaving the retake screen drops the first photo, so it never joins an unrelated scan.
+      if (restore?.kind !== "retake") firstPhoto.current = null;
+      setView(restore ?? { kind: "ready" });
     }
     window.addEventListener("popstate", onPopState);
     return () => window.removeEventListener("popstate", onPopState);
@@ -56,6 +61,7 @@ export default function Scanner() {
 
   /** Back to the start screen, the same way the browser's Back button does. */
   function goReady() {
+    firstPhoto.current = null;
     if (screenInUrl()) window.history.back();
     else setView({ kind: "ready" });
   }
@@ -114,12 +120,20 @@ export default function Scanner() {
 
     const form = new FormData();
     form.append("photo", photo, "photo.jpg");
+    const retaking = firstPhoto.current;
+    if (retaking) form.append("first_photo", retaking, "first.jpg");
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
     try {
       const res = await fetch("/api/scan", { method: "POST", body: form, signal: controller.signal });
       const body = (await res.json()) as ScanResponse;
+      // Keep the photo only if another one is asked for, and only for that one retake.
+      firstPhoto.current = body.status === "retake" && !retaking ? photo : null;
       switch (body.status) {
+        case "retake":
+          if (retaking) show({ kind: "result", response: { status: "not_found", product: body.product } });
+          else show({ kind: "retake", response: body });
+          break;
         case "found":
         case "choices":
         case "not_found":
@@ -205,6 +219,30 @@ export default function Scanner() {
         </>
       )}
 
+      {view.kind === "retake" && (
+        <section className="flex flex-col gap-4" aria-live="polite">
+          <h2 tabIndex={-1} className="text-xl font-semibold outline-none">
+            {MSG.retake.title}
+          </h2>
+          <p className="break-words text-lg">
+            <span className="text-muted">{MSG.notFoundBody}</span> {describe(view.response.product)}
+          </p>
+          <p className="rounded-xl border-2 border-warn-border bg-warn-bg p-3 text-lg font-semibold">
+            {MSG.retake.tips[view.response.reason]}
+          </p>
+          <p className="text-muted">{MSG.retake.note}</p>
+          <button type="button" onClick={openCamera} className={`${primaryButton} min-h-20 text-2xl`}>
+            {MSG.retake.button}
+          </button>
+          <button type="button" onClick={choosePhoto} className={secondaryButton}>
+            {MSG.choosePhoto}
+          </button>
+          <button type="button" onClick={goReady} className={secondaryButton}>
+            {MSG.retake.startOver}
+          </button>
+        </section>
+      )}
+
       {view.kind === "camera_help" && (
         <CameraHelp
           onBack={goReady}
@@ -281,8 +319,15 @@ function screenInUrl(): string | null {
   return new URLSearchParams(window.location.search).get("screen");
 }
 
+/** "Campbell's Condensed Soup, 284 mL, Grilled Cheese & Tomato" (whatever was read). */
+function describe(product: { brand: string; name: string; size: string; variant: string }): string {
+  const title = [product.brand, product.name].filter(Boolean).join(" ");
+  return [title, product.size, product.variant].filter(Boolean).join(", ");
+}
+
 function screenName(view: View): string {
   if (view.kind === "camera_help") return "help";
+  if (view.kind === "retake") return "retake";
   if (view.kind === "result") return "result";
   return "message";
 }

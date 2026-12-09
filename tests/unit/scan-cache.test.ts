@@ -60,7 +60,8 @@ describe("found-code cache", () => {
     const { cache, lookup } = setup();
     await findCode(cheerios, { cache, lookup }); // cached now
     const low = { ...cheerios, confidence: "low" as const };
-    expect(await findCode(low, { cache, lookup })).toEqual({ status: "not_found", product: low });
+    expect(await findCode(low, { cache, lookup })).toEqual({ status: "retake", product: low, reason: "unclear" });
+    expect(await findCode(low, { cache, lookup, lastTry: true })).toEqual({ status: "not_found", product: low });
     expect(await cache.get(low)).toBeNull();
     expect(lookup).toHaveBeenCalledTimes(1);
   });
@@ -159,5 +160,50 @@ describe("Upstash code cache", () => {
     await cache.set(cheerios, value);
     expect(await cache.get(cheerios)).toEqual(value);
     errors.mockRestore();
+  });
+});
+
+describe("asking for another photo instead of guessing", () => {
+  const CHOICES: PackagedMatch = {
+    kind: "choices",
+    options: [
+      { code: { kind: "UPC", value: "067000104039" }, label: "Diet coke", size: "" },
+      { code: { kind: "UPC", value: "067000104848" }, label: "Diet Coke", size: "" },
+    ],
+    source: "off",
+  };
+
+  it("asks for the size or the brand before searching", async () => {
+    const { cache, lookup } = setup();
+    expect(await findCode({ ...cheerios, size: "" }, { cache, lookup })).toMatchObject({ status: "retake", reason: "size" });
+    expect(await findCode({ ...cheerios, brand: "" }, { cache, lookup })).toMatchObject({ status: "retake", reason: "label" });
+    expect(lookup).not.toHaveBeenCalled();
+  });
+
+  it("never shows unconfirmed packaged codes: first a retake, then 'not found'", async () => {
+    const { cache, lookup } = setup(CHOICES);
+    const first = await findCode(cheerios, { cache, lookup });
+    expect(first).toEqual({ status: "retake", product: cheerios, reason: "no_match" });
+    const last = await findCode(cheerios, { cache, lookup, lastTry: true });
+    expect(last).toEqual({ status: "not_found", product: cheerios });
+    expect(JSON.stringify([first, last])).not.toMatch(/0670001/);
+  });
+
+  it("still finds a confirmed code on the first photo", async () => {
+    const { cache, lookup } = setup();
+    expect(await findCode(cheerios, { cache, lookup })).toMatchObject({ status: "found" });
+  });
+
+  it("keeps produce lists: each PLU size is a real choice, not a guess", async () => {
+    const { cache } = setup();
+    const avocado: Product = { ...cheerios, type: "produce", brand: "", size: "", name: "Hass avocado" };
+    const plu = () => ({
+      kind: "choices" as const,
+      options: [
+        { code: "4046", label: "Hass (avocados)", size: "Small", measure: "" },
+        { code: "4225", label: "Hass (avocados)", size: "Large", measure: "" },
+      ],
+    });
+    expect(await findCode(avocado, { cache, plu })).toMatchObject({ status: "choices" });
   });
 });

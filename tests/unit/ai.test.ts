@@ -9,6 +9,8 @@ import {
   AiLimitError,
   AiServerError,
   PROMPT,
+  TWO_PHOTOS_NOTE,
+  promptFor,
   describeWith,
   parseProduct,
   providersFromEnv,
@@ -55,6 +57,14 @@ describe("product schema", () => {
   it("uses the identify-only prompt", () => {
     expect(PROMPT).toContain("Do not include any UPC, PLU or barcode number");
     expect(PROMPT).not.toMatch(/search/i);
+  });
+});
+
+describe("two photos", () => {
+  it("adds a note to the prompt only when there are two photos", () => {
+    expect(promptFor(IMAGE)).toBe(PROMPT);
+    expect(promptFor([IMAGE])).toBe(PROMPT);
+    expect(promptFor([IMAGE, IMAGE])).toBe(`${PROMPT}\n${TWO_PHOTOS_NOTE}`);
   });
 });
 

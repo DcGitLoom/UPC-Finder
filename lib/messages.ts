@@ -16,6 +16,18 @@ export const MSG = {
   matches: "Matches",
   anySize: "Any size",
   sizeNotListed: "Size not listed",
+  retake: {
+    title: "Take one more photo",
+    button: "Take another photo",
+    startOver: "Start over",
+    tips: {
+      unclear: "We couldn't tell what this is. Take a closer photo of the front label, in good light.",
+      size: "We couldn't read the size. Turn the item so the size (like 284 mL or 12 x 355 mL) is in the photo.",
+      label: "We couldn't read the brand. Take a photo of the front, with the brand name clear.",
+      no_match: "We couldn't confirm the code. Take a photo of another side that shows the brand, flavour and size.",
+    },
+    note: "We'll use both photos together.",
+  },
   checkOneTitle: "Check this code",
   checkOneBody: "We couldn't confirm the size. Check the name and size on the item before you use this code.",
   codeKind: { UPC: "UPC", EAN: "EAN barcode number", PLU: "PLU" },

@@ -16,7 +16,8 @@ export async function POST(request: NextRequest) {
 
   // Reject oversized uploads before reading the body.
   const declared = Number(request.headers.get("content-length") ?? "0");
-  if (declared > MAX_UPLOAD_BYTES + 64 * 1024) return reply({ status: "bad_image" }, 413);
+  // Up to two photos: the new one, plus the first photo when this is a retake.
+  if (declared > 2 * MAX_UPLOAD_BYTES + 64 * 1024) return reply({ status: "bad_image" }, 413);
 
   let form: FormData;
   try {
@@ -26,6 +27,9 @@ export async function POST(request: NextRequest) {
   }
   const upload = await readImageUpload(form.get("photo"));
   if (!upload.ok) return reply({ status: "bad_image" }, 400);
+  const first = form.get("first_photo");
+  const earlier = first === null ? null : await readImageUpload(first);
+  if (earlier && !earlier.ok) return reply({ status: "bad_image" }, 400);
 
   // Server-side limits (never only in the UI).
   const limits = getLimits();
@@ -35,7 +39,8 @@ export async function POST(request: NextRequest) {
 
   try {
     // A Claude fallback call reserves one more slot in the same daily cap.
-    const result = await scanProduct(upload.image, {
+    const photos = earlier?.ok ? [upload.image, earlier.image] : upload.image;
+    const result = await scanProduct(photos, {
       reserveFallback: () => limits.reserveStoreCall(),
       allowSearch: (db) => limits.allowDatabaseSearch(db),
     });
