@@ -2,7 +2,7 @@ import "server-only";
 import type { Product } from "./ai";
 import { toShelfCode, type ShelfCode } from "./gtin";
 import { tokens } from "./plu";
-import { sizesMatch } from "./sizes";
+import { parseSize, sizesMatch } from "./sizes";
 
 /*
  * Packaged goods: AI description -> UPC from a product database.
@@ -77,15 +77,24 @@ export function pickPackaged(product: Product, candidates: Candidate[]): Package
         nameScore: coverage(name, have),
         variantScore: coverage(variant, have),
         sizeOk: product.size !== "" && sizesMatch(product.size, `${c.size} ${c.name}`),
+        sizeListed: parseSize(`${c.size} ${c.name}`).length > 0,
       };
     })
-    .filter((s) => s.nameScore >= NAME_COVERAGE && (brand.length === 0 || s.brandOk));
+    .filter(
+      (s) =>
+        s.nameScore >= NAME_COVERAGE &&
+        (brand.length === 0 || s.brandOk) &&
+        // Every word of the flavour or type the AI read must be in the listing:
+        // "Grilled Cheese & Tomato" soup is not "Tomato" soup.
+        s.variantScore === 1 &&
+        // A listing in a different size is a different product (and a different code).
+        (product.size === "" || s.sizeOk || !s.sizeListed),
+    );
   if (scored.length === 0) return { kind: "none" };
 
   const source = scored[0].c.source;
   const exact = scored.filter((s) => s.sizeOk);
-  // The AI read a size and nothing in that size matched: a different product.
-  if (exact.length === 0 && product.size !== "") return { kind: "none" };
+  // A matching size wins; listings with no size can only be offered to check.
   let pool = exact.length > 0 ? exact : scored;
   // Stores here sell the 12-digit UPC version; drop imported EAN-only listings if a UPC fits.
   if (pool.some((s) => s.c.code.kind === "UPC")) pool = pool.filter((s) => s.c.code.kind === "UPC");

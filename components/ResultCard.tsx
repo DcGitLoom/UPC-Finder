@@ -111,24 +111,25 @@ export default function ResultCard(props: Props) {
   }
 
   if (props.kind === "choices") {
+    const single = props.options.length === 1;
     return (
       <section aria-live="polite" className="flex flex-col gap-4">
         <div className="min-w-0">
           <h2 tabIndex={-1} className="text-xl font-semibold outline-none">
-            {MSG.choicesTitle}
+            {single ? MSG.checkOneTitle : MSG.choicesTitle}
           </h2>
           <p className="break-words text-lg">
             <span className="text-muted">{MSG.notFoundBody}</span> {title}
             {details ? `, ${details}` : ""}
           </p>
-          <p className="mt-1 text-lg font-semibold">{MSG.choicesBody}</p>
+          <p className="mt-1 text-lg font-semibold">{single ? MSG.checkOneBody : MSG.choicesBody}</p>
         </div>
         <ul className="flex flex-col gap-3">
           {props.options.map((o) => (
             <li key={o.code.value}>
               <CodePanel code={o.code} big={false}>
                 <p className="break-words text-xl font-bold">
-                  {o.size ? `${o.size === "All sizes" ? MSG.anySize : o.size}: ${o.label}` : o.label}
+                  {`${o.size === "All sizes" ? MSG.anySize : o.size || MSG.sizeNotListed}: ${o.label}`}
                 </p>
                 {o.measure && <p className="mb-2 break-words text-base text-muted">{o.measure}</p>}
               </CodePanel>

@@ -248,6 +248,25 @@ test("the browser's Back and Forward buttons move between screens", async ({ pag
   await expect(page.getByRole("heading", { name: "No code found" })).toBeVisible();
 });
 
+test("one code with no size listed is shown as a code to check", async ({ page }) => {
+  await unlock(page);
+  await page.route("**/api/scan", (route) =>
+    route.fulfill({
+      json: {
+        status: "choices",
+        source: "off",
+        options: [{ code: { kind: "UPC", value: "063211295597" }, label: "Campbell's Grilled Cheese And Tomato Condensed Soup", size: "" }],
+        product: { type: "packaged", name: "Condensed Soup", brand: "Campbell's", size: "284 mL", variant: "Grilled Cheese & Tomato", organic: false, confidence: "high" },
+      },
+    }),
+  );
+  await scan(page);
+  await expect(page.getByRole("heading", { name: "Check this code" })).toBeVisible();
+  await expect(page.getByText("Size not listed: Campbell's Grilled Cheese And Tomato Condensed Soup")).toBeVisible();
+  await expect(page.getByTestId("code")).toHaveText("0 63211 29559 7");
+  await shot(page, "10-check-one");
+});
+
 test("daily limit screen", async ({ page }) => {
   await unlock(page);
   await page.route("**/api/scan", (route) => route.fulfill({ json: { status: "limit" } }));

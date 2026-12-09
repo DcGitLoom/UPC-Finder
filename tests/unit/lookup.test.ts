@@ -79,6 +79,30 @@ describe("pickPackaged", () => {
     expect(r.kind === "found" && r.option.label).toMatch(/Barbecue/);
   });
 
+  // Real case (Dec 2026): a badly entered "Tomato Soup" listing was shown for a
+  // "Grilled Cheese & Tomato" can. The right one has no size in the database.
+  const SOUPS = [
+    cand("9005281000115", "Campbell’s condensed Tomato Soup", "", "284 ml, 10 oz fl."),
+    cand("0063211295597", "Grilled Cheese And Tomato Condensed Soup", "Campbell's", ""),
+  ];
+  const grilledCheese = product({ brand: "Campbell's", name: "Condensed Soup", variant: "Grilled Cheese & Tomato", size: "284 mL" });
+
+  it("never shows a different flavour: every variant word must be in the listing", () => {
+    const onlyTomato = pickPackaged(grilledCheese, [SOUPS[0]]);
+    expect(onlyTomato.kind).toBe("none");
+  });
+
+  it("offers a listing with no size only as a code to check, never as found", () => {
+    const r = pickPackaged(grilledCheese, SOUPS);
+    expect(r.kind).toBe("choices");
+    expect(r.kind === "choices" && r.options.map((o) => o.code.value)).toEqual(["063211295597"]);
+  });
+
+  it("drops a listing whose size is different", () => {
+    const big = cand("0063211295603", "Grilled Cheese And Tomato Condensed Soup", "Campbell's", "540 ml");
+    expect(pickPackaged(grilledCheese, [big]).kind).toBe("none");
+  });
+
   it("only gives a list (never 'found') when no brand was read", () => {
     const r = pickPackaged(product({ name: "Honey Nut Cheerios", size: "10.8 oz" }), CHEERIOS);
     expect(r.kind).toBe("choices");
