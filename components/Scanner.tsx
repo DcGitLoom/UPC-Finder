@@ -29,6 +29,36 @@ export default function Scanner() {
   const [view, setView] = useState<View>({ kind: "ready" });
   const panelRef = useRef<HTMLDivElement>(null);
   const [camera, setCamera] = useState<CameraPermission>("unknown");
+  // The last screen shown, so the browser's Forward button can bring it back.
+  const lastScreen = useRef<View | null>(null);
+
+  // Each screen gets its own history entry (?screen=…), so the browser's and
+  // the phone's Back and Forward buttons move between the screens.
+  useEffect(() => {
+    if (screenInUrl()) window.history.replaceState(null, "", window.location.pathname); // fresh load
+    function onPopState() {
+      const saved = lastScreen.current;
+      if (screenInUrl() && saved && screenName(saved) === screenInUrl()) setView(saved);
+      else setView({ kind: "ready" });
+    }
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+  }, []);
+
+  function show(next: View) {
+    setView(next);
+    if (next.kind === "ready" || next.kind === "loading") return;
+    lastScreen.current = next;
+    const url = `${window.location.pathname}?screen=${screenName(next)}`;
+    if (screenInUrl()) window.history.replaceState(null, "", url);
+    else window.history.pushState(null, "", url);
+  }
+
+  /** Back to the start screen, the same way the browser's Back button does. */
+  function goReady() {
+    if (screenInUrl()) window.history.back();
+    else setView({ kind: "ready" });
+  }
 
   // Check the camera permission without asking, and keep it up to date if
   // the person changes it in settings while the page is open.
@@ -53,7 +83,7 @@ export default function Scanner() {
   function openCamera() {
     // A blocked camera opens as a black screen, so explain how to fix it instead.
     if (camera === "denied") {
-      setView({ kind: "camera_help" });
+      show({ kind: "camera_help" });
       return;
     }
     inputRef.current?.click();
@@ -69,7 +99,7 @@ export default function Scanner() {
     event.target.value = ""; // allow the same photo to be chosen again
     if (!file) return;
     if (!navigator.onLine) {
-      setView({ kind: "offline" });
+      show({ kind: "offline" });
       return;
     }
     setView({ kind: "loading" });
@@ -78,7 +108,7 @@ export default function Scanner() {
     try {
       photo = await resizeImage(file);
     } catch {
-      setView({ kind: "bad_image" });
+      show({ kind: "bad_image" });
       return;
     }
 
@@ -93,25 +123,25 @@ export default function Scanner() {
         case "found":
         case "choices":
         case "not_found":
-          setView({ kind: "result", response: body });
+          show({ kind: "result", response: body });
           break;
         case "signed_out":
           router.refresh(); // shows the passcode screen again
           break;
         case "limit":
-          setView({ kind: "limit" });
+          show({ kind: "limit" });
           break;
         case "busy":
-          setView({ kind: "busy" });
+          show({ kind: "busy" });
           break;
         case "bad_image":
-          setView({ kind: "bad_image" });
+          show({ kind: "bad_image" });
           break;
         default:
-          setView({ kind: "error" });
+          show({ kind: "error" });
       }
     } catch {
-      setView({ kind: navigator.onLine ? "error" : "offline" });
+      show({ kind: navigator.onLine ? "error" : "offline" });
     } finally {
       clearTimeout(timer);
     }
@@ -151,7 +181,7 @@ export default function Scanner() {
           {camera === "denied" && (
             <div role="alert" className="flex flex-col gap-3 rounded-xl border-2 border-warn-border bg-warn-bg p-3">
               <p className="text-lg font-semibold">{MSG.camera.blockedBanner}</p>
-              <button type="button" onClick={() => setView({ kind: "camera_help" })} className={secondaryButton}>
+              <button type="button" onClick={() => show({ kind: "camera_help" })} className={secondaryButton}>
                 {MSG.camera.fixButton}
               </button>
             </div>
@@ -166,7 +196,7 @@ export default function Scanner() {
           {camera !== "denied" && (
             <button
               type="button"
-              onClick={() => setView({ kind: "camera_help" })}
+              onClick={() => show({ kind: "camera_help" })}
               className="min-h-12 self-center px-3 text-lg font-semibold text-primary underline underline-offset-4"
             >
               {MSG.camera.helpButton}
@@ -177,7 +207,7 @@ export default function Scanner() {
 
       {view.kind === "camera_help" && (
         <CameraHelp
-          onBack={() => setView({ kind: "ready" })}
+          onBack={goReady}
           onChoosePhoto={choosePhoto}
           primaryButton={primaryButton}
           secondaryButton={secondaryButton}
@@ -205,7 +235,7 @@ export default function Scanner() {
 
       {view.kind === "limit" && (
         <Message title={MSG.limitTitle} body={MSG.limitBody}>
-          <button type="button" onClick={() => setView({ kind: "ready" })} className={primaryButton}>
+          <button type="button" onClick={goReady} className={primaryButton}>
             {MSG.tryAgain}
           </button>
         </Message>
@@ -213,7 +243,7 @@ export default function Scanner() {
 
       {view.kind === "busy" && (
         <Message title={MSG.busyTitle} body={MSG.busyBody}>
-          <button type="button" onClick={() => setView({ kind: "ready" })} className={primaryButton}>
+          <button type="button" onClick={goReady} className={primaryButton}>
             {MSG.tryAgain}
           </button>
         </Message>
@@ -244,6 +274,17 @@ export default function Scanner() {
       )}
     </div>
   );
+}
+
+/** The screen name in the address, e.g. "help" for ?screen=help, or null on the start screen. */
+function screenInUrl(): string | null {
+  return new URLSearchParams(window.location.search).get("screen");
+}
+
+function screenName(view: View): string {
+  if (view.kind === "camera_help") return "help";
+  if (view.kind === "result") return "result";
+  return "message";
 }
 
 function resultProps(response: Extract<ScanResponse, { status: "found" | "choices" | "not_found" }>) {

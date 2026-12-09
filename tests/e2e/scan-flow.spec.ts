@@ -221,6 +221,33 @@ test("camera help is available when the camera isn't blocked", async ({ page }) 
   await expect(page.getByRole("heading", { name: "Turn on the camera" })).toBeVisible();
 });
 
+test("the browser's Back and Forward buttons move between screens", async ({ page }) => {
+  await unlock(page);
+  const scanButton = page.getByRole("button", { name: "Scan product" });
+  const helpTitle = page.getByRole("heading", { name: "Turn on the camera" });
+
+  await page.getByRole("button", { name: "Camera not working?" }).click();
+  await expect(helpTitle).toBeVisible();
+  await page.goBack();
+  await expect(scanButton).toBeVisible();
+  await page.goForward();
+  await expect(helpTitle).toBeVisible();
+
+  // The app's own Back button leaves Forward working too.
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(scanButton).toBeVisible();
+  await page.goForward();
+  await expect(helpTitle).toBeVisible();
+
+  // A result is one step back from the start screen, and the page never reloads.
+  await page.getByTestId("photo-picker").setInputFiles({ name: "saved.jpg", mimeType: "image/jpeg", buffer: await makePhoto(page) });
+  await expect(page.getByRole("heading", { name: "No code found" })).toBeVisible();
+  await page.goBack();
+  await expect(scanButton).toBeVisible();
+  await page.goForward();
+  await expect(page.getByRole("heading", { name: "No code found" })).toBeVisible();
+});
+
 test("daily limit screen", async ({ page }) => {
   await unlock(page);
   await page.route("**/api/scan", (route) => route.fulfill({ json: { status: "limit" } }));
