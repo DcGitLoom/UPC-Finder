@@ -2,7 +2,7 @@
 
 import { useRef, useState } from "react";
 import type { Product } from "@/lib/ai";
-import type { ScanCode } from "@/lib/scan-types";
+import { CREDIT, type CodeSource, type ScanCode, type ScanOption } from "@/lib/scan-types";
 import { formatCode } from "@/lib/format";
 import { MSG } from "@/lib/messages";
 
@@ -20,14 +20,17 @@ export function NotSureBanner() {
   );
 }
 
-export default function ResultCard({ product, code }: { product: Product; code?: ScanCode }) {
+function Credit({ source }: { source: CodeSource }) {
+  const text = CREDIT[source];
+  return text ? <p className="text-sm text-muted">{text}</p> : null;
+}
+
+/** The code in large digits with its own Copy button. `big` for a single result. */
+function CodePanel({ code, big, children }: { code: ScanCode; big: boolean; children?: React.ReactNode }) {
   const [copied, setCopied] = useState(false);
   const codeRef = useRef<HTMLParagraphElement>(null);
-  const [title, details] = describe(product);
-  const lowConfidence = product.confidence === "low";
 
   async function copy() {
-    if (!code) return;
     try {
       await navigator.clipboard.writeText(code.value);
     } catch {
@@ -47,44 +50,102 @@ export default function ResultCard({ product, code }: { product: Product; code?:
   }
 
   return (
-    <section aria-live="polite" className="flex flex-col gap-4">
-      {!code && (
-        <h2 tabIndex={-1} className="text-xl font-semibold outline-none">
-          {MSG.notFoundTitle}
-        </h2>
-      )}
-      {!code && <p className="text-muted">{MSG.notFoundBody}</p>}
-      <div className="min-w-0">
-        {code ? (
+    <div className={`rounded-md border-foreground p-4 ${big ? "border-[3px]" : "border-2"}`}>
+      {children}
+      <p className="text-base font-semibold text-muted">{MSG.codeKind[code.kind]}</p>
+      <p
+        ref={codeRef}
+        data-testid="code"
+        translate="no"
+        className={`select-all break-words font-mono font-bold leading-tight tracking-wide tabular-nums ${big ? "text-[44px]" : "text-[34px]"}`}
+      >
+        {formatCode(code.kind, code.value)}
+      </p>
+      <button
+        type="button"
+        onClick={copy}
+        aria-label={copied ? MSG.copied : `${MSG.copy} ${code.value}`}
+        className="mt-3 min-h-16 w-full rounded-xl border-2 border-primary text-xl font-bold text-primary hover:bg-primary/10"
+      >
+        {copied ? MSG.copied : MSG.copy}
+      </button>
+    </div>
+  );
+}
+
+type Props =
+  | { kind: "found"; product: Product; code: ScanCode; source: CodeSource; match: { label: string; size: string } }
+  | { kind: "choices"; product: Product; options: ScanOption[]; source: CodeSource }
+  | { kind: "not_found"; product: Product };
+
+export default function ResultCard(props: Props) {
+  const { product } = props;
+  const [title, details] = describe(product);
+
+  if (props.kind === "found") {
+    const size = props.match.size === "All sizes" ? "" : props.match.size;
+    const match = [props.match.label, size].filter(Boolean).join(", ");
+    return (
+      <section aria-live="polite" className="flex flex-col gap-4">
+        <div className="min-w-0">
           <h2 tabIndex={-1} className="break-words text-xl font-semibold outline-none">
             {title}
           </h2>
-        ) : (
-          <p className="break-words text-xl font-semibold">{title}</p>
+          {details && <p className="break-words text-lg text-muted">{details}</p>}
+        </div>
+        <CodePanel code={props.code} big />
+        {match && (
+          <p className="break-words text-base">
+            <span className="font-semibold">{MSG.matches}:</span> {match}
+          </p>
         )}
+        <Credit source={props.source} />
+        {product.confidence === "low" && <NotSureBanner />}
+      </section>
+    );
+  }
+
+  if (props.kind === "choices") {
+    return (
+      <section aria-live="polite" className="flex flex-col gap-4">
+        <div className="min-w-0">
+          <h2 tabIndex={-1} className="text-xl font-semibold outline-none">
+            {MSG.choicesTitle}
+          </h2>
+          <p className="break-words text-lg">
+            <span className="text-muted">{MSG.notFoundBody}</span> {title}
+            {details ? `, ${details}` : ""}
+          </p>
+          <p className="mt-1 text-lg font-semibold">{MSG.choicesBody}</p>
+        </div>
+        <ul className="flex flex-col gap-3">
+          {props.options.map((o) => (
+            <li key={o.code.value}>
+              <CodePanel code={o.code} big={false}>
+                <p className="break-words text-xl font-bold">
+                  {o.size ? `${o.size === "All sizes" ? MSG.anySize : o.size}: ${o.label}` : o.label}
+                </p>
+                {o.measure && <p className="mb-2 break-words text-base text-muted">{o.measure}</p>}
+              </CodePanel>
+            </li>
+          ))}
+        </ul>
+        <Credit source={props.source} />
+      </section>
+    );
+  }
+
+  return (
+    <section aria-live="polite" className="flex flex-col gap-4">
+      <h2 tabIndex={-1} className="text-xl font-semibold outline-none">
+        {MSG.notFoundTitle}
+      </h2>
+      <p className="text-muted">{MSG.notFoundBody}</p>
+      <div className="min-w-0">
+        <p className="break-words text-xl font-semibold">{title}</p>
         {details && <p className="break-words text-lg text-muted">{details}</p>}
       </div>
-      {code && (
-        <div className="rounded-md border-[3px] border-foreground p-4">
-          <p className="text-base font-semibold text-muted">{code.kind}</p>
-          <p
-            ref={codeRef}
-            data-testid="code"
-            translate="no"
-            className="select-all break-words font-mono text-[44px] font-bold leading-tight tracking-wide tabular-nums"
-          >
-            {formatCode(code.kind, code.value)}
-          </p>
-          <button
-            type="button"
-            onClick={copy}
-            className="mt-3 min-h-16 w-full rounded-xl border-2 border-primary text-xl font-bold text-primary hover:bg-primary/10"
-          >
-            {copied ? MSG.copied : MSG.copy}
-          </button>
-        </div>
-      )}
-      {(!code || lowConfidence) && <NotSureBanner />}
+      <NotSureBanner />
     </section>
   );
 }

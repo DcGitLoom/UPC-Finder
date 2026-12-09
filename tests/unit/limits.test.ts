@@ -114,6 +114,31 @@ describe("Upstash limits", () => {
   });
 });
 
+describe("product database limits", () => {
+  it("allows 10 Open Food Facts searches per minute, store-wide", async () => {
+    const clock = { t: 0 };
+    const limits = new MemoryLimits({}, () => clock.t);
+    for (let i = 0; i < 10; i++) expect(await limits.allowDatabaseSearch("off")).toBe(true);
+    expect(await limits.allowDatabaseSearch("off")).toBe(false);
+    clock.t = 60_001;
+    expect(await limits.allowDatabaseSearch("off")).toBe(true);
+  });
+
+  it("allows 90 UPCitemdb searches per store day (memory and Upstash)", async () => {
+    const clock = { t: Date.parse("2026-12-10T05:30:00Z") };
+    const env = { STORE_TZ: "America/Regina" };
+    const { redis, data } = fakeRedis();
+    for (const limits of [new MemoryLimits(env, () => clock.t), new UpstashLimits(redis, env, () => clock.t)]) {
+      clock.t = Date.parse("2026-12-10T05:30:00Z");
+      for (let i = 0; i < 90; i++) expect(await limits.allowDatabaseSearch("upcitemdb")).toBe(true);
+      expect(await limits.allowDatabaseSearch("upcitemdb")).toBe(false);
+      clock.t = Date.parse("2026-12-10T06:00:00Z"); // next store day
+      expect(await limits.allowDatabaseSearch("upcitemdb")).toBe(true);
+    }
+    expect(data.get("pcf:upcdb:2026-12-09")).toBe(91);
+  });
+});
+
 describe("choosing limits", () => {
   it("uses memory when Upstash env vars are missing", () => {
     expect(limitsFromEnv({}).kind).toBe("memory");

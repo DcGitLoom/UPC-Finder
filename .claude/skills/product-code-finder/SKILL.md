@@ -19,9 +19,9 @@ Users are store associates, many not comfortable with technology. Every screen m
 | Database (from Phase 4) | Supabase Postgres with Row Level Security | Users, allowlist, scan log |
 | AI | Gemini API, Flash-Lite model (`gemini-flash-lite-latest`), free tier, via `lib/ai.ts` | About 500 requests/day and 15/minute per project (check AI Studio for the real current numbers) |
 | AI fallback (optional, paid) | Claude Haiku 5.5 via the Anthropic API | Used once per scan only when Gemini hits its limit or has a server error and `ANTHROPIC_API_KEY` is set; about $0.0001 per scan; keep a Console spend limit. `AI_PROVIDER=claude` swaps the order. Same prompt, same JSON |
-| UPC lookup | Free product databases (Open Food Facts for food; a UPC lookup API for general merchandise) | The code must come from a database, never from the AI. Open Food Facts: custom User-Agent `ProductCodeFinder/0.1 (<OFF_CONTACT_EMAIL>)`, name searches max 10/min (the found-code cache keeps repeat items off it), and show "Product data: Open Food Facts" on results that used it |
+| UPC lookup | Free product databases: Open Food Facts for food (search service, then classic search); UPCitemdb free trial for general merchandise (no key, 100/day; the app stops at 90) | The code must come from a database, never from the AI. Open Food Facts: custom User-Agent `ProductCodeFinder/0.1 (<OFF_CONTACT_EMAIL>)`, name searches max 10/min (the found-code cache keeps repeat items off it), and show "Product data: Open Food Facts" on results that used it |
 | Shared limits | Upstash Redis free tier (`@upstash/redis`, `@upstash/ratelimit`) | Optional; without it the limits run in memory per server instance |
-| Produce | Standard PLU list stored in the repo as JSON | No AI or network needed for the code |
+| Produce | Official IFPS PLU list in `data/plu.json` (refresh: `node scripts/update-plu.mjs`) | No AI or network needed for the code |
 
 Do not add paid services, a billing account, or anything that can create a bill. The only exception is the optional Claude fallback above, which the owner approved.
 
@@ -35,7 +35,7 @@ Do not add paid services, a billing account, or anything that can create a bill.
 6. Produce: match the name to the PLU JSON (organic adds a leading 9). Packaged: search the product databases by brand + name + size, then keep only candidates whose UPC passes the check digit (an extra safety check on database results).
    Before the lookup, check the found-code cache (Upstash, 24 h, key: type + brand + name + size + variant + organic, normalized). Store only found codes from confident answers that passed the check digit; never cache "not found" or low confidence. The AI is still called every scan.
 7. Server logs the scan (see Tracking) and returns the result.
-8. Result screen: product name, size, variant, the code in very large digits, a **Copy** button, and **Scan another**. Low confidence or no match shows a yellow banner: "Not sure. Please call the department."
+8. Result screen: product name, size, variant, the code in very large digits, a **Copy** button, what the code matched (listing name and size), and **Scan another**. When 2–4 codes fit equally well (sizes, colours, or a package size the AI couldn't read), show "Pick the one that matches" with each code, what tells it apart and its own Copy button; never pick one silently. Low confidence or no match shows a yellow banner: "Not sure. Please call the department." Low confidence skips the lookup.
 
 The app never reads barcodes: items with a barcode go through the store's own scanners.
 
@@ -152,6 +152,7 @@ All enforced on the server in `lib/limits.ts` (Upstash Redis, in-memory backup):
 - [ ] Dependencies up to date; `npm audit` has no high or critical issues
 - [ ] No retailer name, logos or trademarks anywhere users can see (the retailer name may appear only in the server-side Gemini prompt)
 - [ ] No code shown to users comes from Gemini; every code traces to the PLU JSON or a product database
+- [ ] Every UPC/EAN shown (including from the cache) passes the check digit; `OFF_CONTACT_EMAIL` is set so Open Food Facts gets a contact
 
 ## Design rules
 
@@ -164,6 +165,6 @@ All enforced on the server in `lib/limits.ts` (Upstash Redis, in-memory backup):
 
 ## Testing
 
-- Unit tests: UPC-A check digit, PLU lookup (including organic prefix), ignoring any code in Gemini's reply, passcode check. From Phase 4: daily-cap counting across midnight in `STORE_TZ`.
+- Unit tests: UPC-A check digit, PLU lookup (including organic prefix and pick-from-a-list), package size matching, database matching and fallbacks (with saved replies, no network), the found-code cache, ignoring any code in Gemini's reply, passcode check. From Phase 4: daily-cap counting across midnight in `STORE_TZ`.
 - A fixture set of at least 30 real product photos with known correct codes; a script reports how many come back correct, wrong or not found. Wrong codes with high confidence are the worst failure: treat any as a release blocker.
 - Browser test of the full flow on a mobile viewport (Phases 1–3: passcode, scan, copy; from Phase 4: sign in, scan, copy, feedback).

@@ -10,7 +10,7 @@ import type { ScanResponse } from "@/lib/scan-types";
 type View =
   | { kind: "ready" }
   | { kind: "loading" }
-  | { kind: "result"; response: Extract<ScanResponse, { status: "found" | "not_found" }> }
+  | { kind: "result"; response: Extract<ScanResponse, { status: "found" | "choices" | "not_found" }> }
   | { kind: "limit" }
   | { kind: "busy" }
   | { kind: "offline" }
@@ -63,6 +63,7 @@ export default function Scanner() {
       const body = (await res.json()) as ScanResponse;
       switch (body.status) {
         case "found":
+        case "choices":
         case "not_found":
           setView({ kind: "result", response: body });
           break;
@@ -126,10 +127,7 @@ export default function Scanner() {
 
       {view.kind === "result" && (
         <>
-          <ResultCard
-            product={view.response.product}
-            code={view.response.status === "found" ? view.response.code : undefined}
-          />
+          <ResultCard {...resultProps(view.response)} />
           <button type="button" onClick={openCamera} className={primaryButton}>
             {MSG.scanAnother}
           </button>
@@ -177,6 +175,17 @@ export default function Scanner() {
       )}
     </div>
   );
+}
+
+function resultProps(response: Extract<ScanResponse, { status: "found" | "choices" | "not_found" }>) {
+  switch (response.status) {
+    case "found":
+      return { kind: "found" as const, product: response.product, code: response.code, source: response.source, match: response.match };
+    case "choices":
+      return { kind: "choices" as const, product: response.product, options: response.options, source: response.source };
+    default:
+      return { kind: "not_found" as const, product: response.product };
+  }
 }
 
 function Message({ title, body, children }: { title: string; body: string; children: React.ReactNode }) {

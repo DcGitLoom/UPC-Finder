@@ -87,6 +87,8 @@ test("found screen shows a large grouped code and Copy works", async ({ page, co
       json: {
         status: "found",
         code: { kind: "UPC", value: "012345678905" },
+        source: "off",
+        match: { label: "Sample Brand Test Crackers Original", size: "200 g" },
         product: {
           type: "packaged",
           name: "Test Crackers",
@@ -105,11 +107,67 @@ test("found screen shows a large grouped code and Copy works", async ({ page, co
   const fontSize = await code.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
   expect(fontSize).toBeGreaterThanOrEqual(40);
   await expect(page.getByText("Not sure. Please call the department.")).toHaveCount(0);
+  await expect(page.getByText("Sample Brand Test Crackers Original, 200 g")).toBeVisible();
+  await expect(page.getByText("Product data: Open Food Facts")).toBeVisible();
   await shot(page, "05-found");
 
   await page.getByRole("button", { name: "Copy code" }).click();
   await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("012345678905");
+});
+
+test("produce: a list to pick from when sizes have different codes", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await unlock(page);
+  const avocado = { type: "produce", name: "Hass avocado", brand: "", size: "", variant: "", organic: false, confidence: "high" };
+  await page.route("**/api/scan", (route) =>
+    route.fulfill({
+      json: {
+        status: "choices",
+        product: avocado,
+        source: "plu",
+        options: [
+          { code: { kind: "PLU", value: "4046" }, label: "Hass (avocados)", size: "Small", measure: "60 size and smaller; Average Fruit Weight = less than 190g" },
+          { code: { kind: "PLU", value: "4225" }, label: "Hass (avocados)", size: "Large", measure: "48 and 40 size; Average Fruit Weight = 190g - under 315g" },
+          { code: { kind: "PLU", value: "4770" }, label: "Hass (avocados)", size: "All sizes", measure: "" },
+        ],
+      },
+    }),
+  );
+  await scan(page);
+  await expect(page.getByRole("heading", { name: "Pick the one that matches" })).toBeVisible();
+  await expect(page.getByTestId("code")).toHaveText(["4046", "4225", "4770"]);
+  await expect(page.getByText("Large: Hass (avocados)")).toBeVisible();
+  await expect(page.getByText(/Open Food Facts/)).toHaveCount(0); // no credit for the PLU list
+  await shot(page, "06-choices");
+
+  await page.getByRole("button", { name: "Copy code 4225" }).click();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("4225");
+  await expect(page.getByRole("button", { name: "Copied" })).toHaveCount(1);
+
+  // Nothing wider than the phone screen.
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  expect(overflow).toBe(false);
+});
+
+test("produce: one PLU found", async ({ page }) => {
+  await unlock(page);
+  await page.route("**/api/scan", (route) =>
+    route.fulfill({
+      json: {
+        status: "found",
+        code: { kind: "PLU", value: "94048" },
+        source: "plu",
+        match: { label: "Regular (limes), organic", size: "All sizes" },
+        product: { type: "produce", name: "Lime", brand: "", size: "", variant: "", organic: true, confidence: "high" },
+      },
+    }),
+  );
+  await scan(page);
+  await expect(page.getByTestId("code")).toHaveText("94048");
+  await expect(page.getByText("PLU", { exact: true })).toBeVisible();
+  await expect(page.getByText("Matches: Regular (limes), organic", { exact: true })).toBeVisible();
+  await shot(page, "07-plu");
 });
 
 test("daily limit screen", async ({ page }) => {

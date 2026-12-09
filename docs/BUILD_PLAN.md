@@ -80,7 +80,7 @@ Five phases, each ending with something that works. Phases 1 to 3 fit in a weeke
 
 - [ ] Create a Google AI Studio account and an API key, with no billing attached
 - [ ] Check the Gemini Flash-Lite free-tier daily and per-minute limits
-- [ ] Pick a free UPC lookup API for general merchandise and note its daily limit
+- [x] Pick a free UPC lookup API for general merchandise and note its daily limit (UPCitemdb free trial: no key, 100 searches/day)
 - [ ] Create free GitHub and Vercel accounts
 - [ ] Choose the store passcode (stored only as a Vercel env var)
 
@@ -94,11 +94,11 @@ Five phases, each ending with something that works. Phases 1 to 3 fit in a weeke
 
 ### Phase 2: Accuracy layer (half a day)
 
-- [ ] Add the standard PLU list and match produce names to it
-- [ ] Search product databases for packaged UPCs (Open Food Facts for food, a free UPC lookup API for general merchandise)
-- [ ] Add the UPC check-digit test as an extra check on every database result
-- [ ] Add the confidence banner and the "Not sure, call the department" fallback
-- [ ] Add the found-code cache (see "Found-code cache" below)
+- [x] Add the standard PLU list and match produce names to it
+- [x] Search product databases for packaged UPCs (Open Food Facts for food, a free UPC lookup API for general merchandise)
+- [x] Add the UPC check-digit test as an extra check on every database result
+- [x] Add the confidence banner and the "Not sure, call the department" fallback
+- [x] Add the found-code cache (see "Found-code cache" below)
 
 #### Phase 2 notes
 
@@ -108,9 +108,15 @@ Five phases, each ending with something that works. Phases 1 to 3 fit in a weeke
 - **Found-code cache.** The AI is still called on every scan: the cache key comes from its answer, so the AI can't be skipped. The cache skips the code lookup after it.
   - **Key:** `type`, `brand`, `name`, `size`, `variant` and `organic` from the AI answer, lower-cased with extra spaces removed. Brand, name and size alone aren't enough: two flavours in the same size, or organic and regular produce (organic PLUs start with 9), have different codes.
   - **Value:** only the code and where it came from (PLU list, Open Food Facts, UPC API), so the credit line still shows on a cached result. No photo, user or device.
-  - **Store:** Upstash, key `pcf:code:<sha256 of the key>`, 24-hour expiry. In memory when the Upstash env vars are missing or Upstash fails.
+  - **Store:** Upstash, key `pcf:code:<sha256 of the key>`, 24-hour expiry (`lib/code-cache.ts`). In memory when the Upstash env vars are missing or Upstash fails.
   - **Never cached:** "not found" results, low-confidence answers, and codes that fail the check digit. Low-confidence answers never read the cache either.
   - **Tests:** a hit skips the lookup; a miss and a low-confidence answer don't write; a different variant or organic value doesn't match; entries expire after 24 hours (fake clock).
+- **PLU list.** `data/plu.json` holds the 1,063 approved global codes from the official IFPS PLU database (ifpsglobal.com), with retailer-assigned and region-restricted codes removed. Refresh it with `node scripts/update-plu.mjs`. Organic = the 4-digit code with a leading 9.
+- **Produce matching.** Every word of the AI's name (and variant) must describe the PLU item. If only the kind is named ("banana", "avocado"), the usual variety is used (`DEFAULT_VARIETY` in `lib/plu.ts`). Size words ("large") pick the size.
+- **Pick from a list instead of guessing.** When 2–4 codes fit equally well (small vs large avocado, red vs yellow Roma, two sizes of a cereal when the AI couldn't read the size), the screen shows each code with what tells it apart and its own Copy button. More than 4, or none, is "not found". Lists are never cached.
+- **Packaged matching.** A database result is "found" only when its brand, name and size match what the AI read and its code passes the check digit. A size the AI read that matches nothing means "not found". 12-digit UPCs win over imported EAN-13 listings; listings with extra words the AI didn't read ("Whole Grain") rank lower; a size like "2.5/8 oz" (two sizes, one code) counts as unknown.
+- **Search order.** Open Food Facts search service (brand + name, then name + variant without the brand, because it needs every word to match), then Open Food Facts classic search (slower, often busy: one retry after a 503), then UPCitemdb's free trial (no key, 100 searches/day per IP; the app stops at 90 per store day). The first confirmed match wins. Each Open Food Facts request counts toward the store-wide 10 per minute.
+- **Low confidence.** If the AI isn't sure what the item is, the app does no lookup and shows "Not sure. Please call the department."
 - **Credit.** Any result that used Open Food Facts shows a small "Product data: Open Food Facts" line under the code (their data license requires attribution).
 
 ### Phase 3: Test it yourself (a few shifts)

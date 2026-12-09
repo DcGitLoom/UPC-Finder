@@ -35,7 +35,10 @@ export async function POST(request: NextRequest) {
 
   try {
     // A Claude fallback call reserves one more slot in the same daily cap.
-    const result = await scanProduct(upload.image, { reserveFallback: () => limits.reserveStoreCall() });
+    const result = await scanProduct(upload.image, {
+      reserveFallback: () => limits.reserveStoreCall(),
+      allowSearch: (db) => limits.allowDatabaseSearch(db),
+    });
     await recordScan(access.caller, result);
     return reply(result);
   } catch (e) {

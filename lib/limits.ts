@@ -1,8 +1,9 @@
 import "server-only";
 import { createHmac } from "node:crypto";
-import { Redis } from "@upstash/redis";
+import type { Redis } from "@upstash/redis";
 import { Ratelimit } from "@upstash/ratelimit";
 import { Lockout, LOCK_MS, MAX_TRIES } from "./lockout";
+import { redisFromEnv } from "./redis";
 
 /*
  * Server-side limits, shared by every server instance through Upstash Redis
@@ -13,12 +14,16 @@ import { Lockout, LOCK_MS, MAX_TRIES } from "./lockout";
  * - Scans per device: 10 per minute (device id comes from the signed session cookie).
  * - Store-wide daily cap: STORE_DAILY_CAP AI calls per day (default 450), resetting
  *   at midnight in STORE_TZ. Claude fallback calls count toward the same cap.
+ * - Product databases, store-wide: Open Food Facts name searches 10 per minute (their
+ *   rule); UPCitemdb free trial searches 90 per store day (their limit is 100/day).
  *
  * Privacy: IP addresses are never stored as-is. Only a keyed hash is kept, and
  * it expires after 15 minutes.
  */
 
 export const DEVICE_SCANS_PER_MINUTE = 10;
+export const OFF_SEARCHES_PER_MINUTE = 10;
+export const UPCITEMDB_SEARCHES_PER_DAY = 90;
 const DEFAULT_STORE_DAILY_CAP = 450;
 const DEFAULT_STORE_TZ = "America/Regina";
 const DAY_KEY_TTL_S = 48 * 60 * 60;
@@ -34,6 +39,8 @@ export interface Limits {
   allowDeviceScan(deviceId: string): Promise<boolean>;
   /** Reserve one AI call against today's store cap. False if the cap is reached. */
   reserveStoreCall(): Promise<boolean>;
+  /** One product database search. False if that database's limit is reached. */
+  allowDatabaseSearch(db: "off" | "upcitemdb"): Promise<boolean>;
 }
 
 type Env = Record<string, string | undefined>;
@@ -78,6 +85,8 @@ export class MemoryLimits implements Limits {
   private lockout = new Lockout();
   private deviceHits = new Map<string, number[]>();
   private storeCounts = new Map<string, number>();
+  private offHits: number[] = [];
+  private upcDbCounts = new Map<string, number>();
 
   constructor(
     private env: Env = process.env,
@@ -115,6 +124,22 @@ export class MemoryLimits implements Limits {
     this.storeCounts.set(day, used + 1);
     return true;
   }
+
+  async allowDatabaseSearch(db: "off" | "upcitemdb") {
+    const now = this.now();
+    if (db === "off") {
+      this.offHits = this.offHits.filter((t) => now - t < 60_000);
+      if (this.offHits.length >= OFF_SEARCHES_PER_MINUTE) return false;
+      this.offHits.push(now);
+      return true;
+    }
+    const day = storeDayKey(new Date(now), storeTimeZone(this.env));
+    const used = this.upcDbCounts.get(day) ?? 0;
+    if (used >= UPCITEMDB_SEARCHES_PER_DAY) return false;
+    this.upcDbCounts.clear();
+    this.upcDbCounts.set(day, used + 1);
+    return true;
+  }
 }
 
 /* ---------- Upstash version ---------- */
@@ -122,6 +147,7 @@ export class MemoryLimits implements Limits {
 export class UpstashLimits implements Limits {
   readonly kind = "upstash" as const;
   private deviceLimiter: Ratelimit;
+  private offLimiter: Ratelimit;
 
   constructor(
     private redis: Redis,
@@ -132,6 +158,14 @@ export class UpstashLimits implements Limits {
       redis,
       limiter: Ratelimit.slidingWindow(DEVICE_SCANS_PER_MINUTE, "1 m"),
       prefix: "pcf:device",
+      analytics: false,
+      enableTelemetry: false,
+      timeout: UPSTASH_TIMEOUT_MS,
+    });
+    this.offLimiter = new Ratelimit({
+      redis,
+      limiter: Ratelimit.slidingWindow(OFF_SEARCHES_PER_MINUTE, "1 m"),
+      prefix: "pcf:off",
       analytics: false,
       enableTelemetry: false,
       timeout: UPSTASH_TIMEOUT_MS,
@@ -170,6 +204,14 @@ export class UpstashLimits implements Limits {
     if (used === 1) await this.redis.expire(key, DAY_KEY_TTL_S);
     return used <= storeDailyCap(this.env);
   }
+
+  async allowDatabaseSearch(db: "off" | "upcitemdb") {
+    if (db === "off") return (await this.offLimiter.limit("store")).success;
+    const key = `pcf:upcdb:${storeDayKey(new Date(this.now()), storeTimeZone(this.env))}`;
+    const used = await this.redis.incr(key);
+    if (used === 1) await this.redis.expire(key, DAY_KEY_TTL_S);
+    return used <= UPCITEMDB_SEARCHES_PER_DAY;
+  }
 }
 
 /* ---------- Upstash with in-memory backup ---------- */
@@ -206,19 +248,20 @@ export class ResilientLimits implements Limits {
   reserveStoreCall() {
     return this.run("reserveStoreCall", (l) => l.reserveStoreCall());
   }
+  allowDatabaseSearch(db: "off" | "upcitemdb") {
+    return this.run("allowDatabaseSearch", (l) => l.allowDatabaseSearch(db));
+  }
 }
 
 /* ---------- Choosing one ---------- */
 
 export function limitsFromEnv(env: Env = process.env): Limits {
-  const url = env.UPSTASH_REDIS_REST_URL || env.KV_REST_API_URL;
-  const token = env.UPSTASH_REDIS_REST_TOKEN || env.KV_REST_API_TOKEN;
   const memory = new MemoryLimits(env);
-  if (!url || !token) {
+  const redis = redisFromEnv(env);
+  if (!redis) {
     console.warn("[limits] Upstash env vars not set: using in-memory limits (per server instance)");
     return memory;
   }
-  const redis = new Redis({ url, token, enableTelemetry: false });
   return new ResilientLimits(new UpstashLimits(redis, env), memory);
 }
 

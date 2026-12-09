@@ -1,0 +1,169 @@
+import { describe, expect, it, vi } from "vitest";
+import type { Product } from "@/lib/ai";
+import { lookupPackaged, offUserAgent, parseOff, parseUpcItemDb, pickPackaged, type Candidate } from "@/lib/lookup";
+
+const product = (p: Partial<Product>): Product => ({
+  type: "packaged",
+  name: "",
+  brand: "",
+  size: "",
+  variant: "",
+  organic: false,
+  confidence: "high",
+  ...p,
+});
+
+const cand = (code: string, name: string, brand: string, size: string): Candidate => {
+  const value = code.replace(/^0(?=\d{12}$)/, "");
+  return { code: { kind: value.length === 12 ? "UPC" : "EAN", value }, name, brand, size, source: "off" };
+};
+
+// Shapes copied from real Open Food Facts replies (Dec 2026).
+const CHEERIOS = [
+  cand("0016000124790", "Honey Nut Cheerios", "General Mills", "10.8 oz"),
+  cand("0016000169685", "Honey Nut Cheerios", "General Mills", "18.8 oz"),
+  cand("0065633132948", "Honey Nut Cheerios", "General Mills", "430 g"),
+];
+
+describe("pickPackaged", () => {
+  it("finds the code when brand, name and size all match", () => {
+    const r = pickPackaged(product({ brand: "General Mills", name: "Honey Nut Cheerios", size: "10.8 oz" }), CHEERIOS);
+    expect(r).toMatchObject({ kind: "found", option: { code: { kind: "UPC", value: "016000124790" } }, source: "off" });
+  });
+
+  it("accepts the brand being part of the name, or a shorter database brand", () => {
+    const r = pickPackaged(product({ brand: "Cheerios", name: "Honey Nut Cheerios", size: "18.8 oz" }), CHEERIOS);
+    expect(r.kind === "found" && r.option.code.value).toBe("016000169685");
+    const kd = [cand("0068100058611", "Kd original macaroni and cheese", "Kraft", "225 g")];
+    expect(pickPackaged(product({ brand: "Kraft Dinner", name: "Macaroni & Cheese", size: "225 g" }), kd).kind).toBe("found");
+  });
+
+  it("says nothing when the size the AI read isn't in the database", () => {
+    expect(pickPackaged(product({ brand: "General Mills", name: "Honey Nut Cheerios", size: "27.2 oz" }), CHEERIOS).kind).toBe("none");
+  });
+
+  it("offers a short list when the size wasn't read", () => {
+    const r = pickPackaged(product({ brand: "General Mills", name: "Honey Nut Cheerios" }), CHEERIOS);
+    expect(r.kind).toBe("choices");
+    expect(r.kind === "choices" && r.options.map((o) => o.size)).toEqual(["10.8 oz", "18.8 oz", "430 g"]);
+  });
+
+  it("never uses a listing from another brand", () => {
+    const fake = [cand("0012345678905", "Honey Nut Cheerios", "Store Brand", "10.8 oz")];
+    expect(pickPackaged(product({ brand: "General Mills", name: "Honey Nut Cheerios", size: "10.8 oz" }), fake).kind).toBe("none");
+  });
+
+  it("does not match a different product from the same brand", () => {
+    const r = pickPackaged(product({ brand: "General Mills", name: "Lucky Charms", size: "10.8 oz" }), CHEERIOS);
+    expect(r.kind).toBe("none");
+  });
+
+  it("prefers the US/Canada UPC over an imported EAN of the same size", () => {
+    const coke = [cand("5000112609684", "Coca-Cola original taste", "Coca-Cola", "2 L"), cand("0049000050103", "Coca Cola", "Coca-Cola", "2 liter")];
+    const r = pickPackaged(product({ brand: "Coca-Cola", name: "Coca-Cola", size: "2 L" }), coke);
+    expect(r.kind === "found" && r.option.code.value).toBe("049000050103");
+  });
+
+  it("prefers the listing without extra words the AI didn't read", () => {
+    const pasta = [cand("0076808280081", "Barilla Spaghetti", "Barilla", "454g"), cand("0076808005844", "Barilla Whole Grain Spaghetti", "Barilla", "16 oz")];
+    const r = pickPackaged(product({ brand: "Barilla", name: "Spaghetti", size: "16 oz" }), pasta);
+    expect(r.kind === "found" && r.option.code.value).toBe("076808280081");
+  });
+
+  it("uses the variant (flavour) to choose", () => {
+    const chips = [cand("0028400000001", "Lay's Classic Potato Chips", "Lay's", "8 oz"), cand("0028400000025", "Lay's Barbecue Potato Chips", "Lay's", "8 oz")].map((c) => ({
+      ...c,
+      code: { kind: "UPC" as const, value: c.code.value.slice(0, 11) + checkDigit(c.code.value.slice(0, 11)) },
+    }));
+    const r = pickPackaged(product({ brand: "Lay's", name: "Potato Chips", variant: "Barbecue", size: "8 oz" }), chips);
+    expect(r.kind === "found" && r.option.label).toMatch(/Barbecue/);
+  });
+
+  it("only gives a list (never 'found') when no brand was read", () => {
+    const r = pickPackaged(product({ name: "Honey Nut Cheerios", size: "10.8 oz" }), CHEERIOS);
+    expect(r.kind).toBe("choices");
+  });
+});
+
+function checkDigit(eleven: string): string {
+  const sum = eleven.split("").reduce((t, d, i) => t + Number(d) * (i % 2 === 0 ? 3 : 1), 0);
+  return String((10 - (sum % 10)) % 10);
+}
+
+describe("parsing database replies", () => {
+  it("reads both Open Food Facts formats and drops bad codes", () => {
+    const classic = { products: [{ code: "0016000124790", product_name: "Honey Nut Cheerios", brands: "General Mills", quantity: "10.8 oz" }, { code: "0016000124791", product_name: "Bad check digit" }] };
+    const service = { hits: [{ code: "0013000004664", product_name: "Heinz tomato ketchup", brands: ["xx:heinz"], quantity: "38 oz" }, { code: "0711844530119", product_name: "No size", brands: ["xx:heinz"], quantity: "None" }] };
+    expect(parseOff(classic)).toEqual([{ code: { kind: "UPC", value: "016000124790" }, name: "Honey Nut Cheerios", brand: "General Mills", size: "10.8 oz", source: "off" }]);
+    expect(parseOff(service).map((c) => [c.brand, c.size])).toEqual([["heinz", "38 oz"], ["heinz", ""]]);
+    expect(parseOff({ nonsense: true })).toEqual([]);
+  });
+
+  it("reads UPCitemdb items", () => {
+    const body = { code: "OK", items: [{ ean: "0012345678905", upc: "012345678905", title: "Sample Item", brand: "Sample", size: "42 ct" }, { ean: "123", title: "Bad" }] };
+    expect(parseUpcItemDb(body)).toEqual([{ code: { kind: "UPC", value: "012345678905" }, name: "Sample Item", brand: "Sample", size: "42 ct", source: "upcitemdb" }]);
+  });
+});
+
+describe("lookupPackaged", () => {
+  const cheerios = product({ brand: "General Mills", name: "Honey Nut Cheerios", size: "10.8 oz" });
+  const env = { OFF_CONTACT_EMAIL: "owner@example.com" };
+  const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+  const offHit = { hits: [{ code: "0016000124790", product_name: "Honey Nut Cheerios", brands: ["xx:general-mills"], quantity: "10.8 oz" }] };
+
+  it("sends the custom User-Agent with the contact email", async () => {
+    const fetch = vi.fn(async () => json(offHit));
+    const r = await lookupPackaged(cheerios, { fetch, env, timeoutMs: 1000 });
+    expect(r.kind).toBe("found");
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toMatch(/^https:\/\/search\.openfoodfacts\.org\/search\?/);
+    expect((init.headers as Record<string, string>)["User-Agent"]).toBe("ProductCodeFinder/0.1 (owner@example.com)");
+    expect(offUserAgent({})).toBeNull();
+  });
+
+  it("falls back to the classic search, then UPCitemdb", async () => {
+    const fetch = vi.fn(async (url: string) => {
+      if (url.includes("search.openfoodfacts.org")) return json({}, 500);
+      if (url.includes("world.openfoodfacts.org")) return json({ products: [] });
+      return json({ items: [{ upc: "016000124790", title: "General Mills Honey Nut Cheerios Cereal", brand: "General Mills", size: "10.8 oz" }] });
+    });
+    const r = await lookupPackaged(cheerios, { fetch: fetch as unknown as typeof globalThis.fetch, env, timeoutMs: 1000 });
+    expect(r).toMatchObject({ kind: "found", source: "upcitemdb" });
+    const urls = fetch.mock.calls.map(([u]) => new URL(u));
+    expect(urls.map((u) => u.hostname)).toEqual([
+      "search.openfoodfacts.org",
+      "search.openfoodfacts.org",
+      "world.openfoodfacts.org",
+      "api.upcitemdb.com",
+    ]);
+    // The search service needs every word to match: second try leaves the brand out.
+    expect(urls[0].searchParams.get("q")).toBe("General Mills Honey Nut Cheerios");
+    expect(urls[1].searchParams.get("q")).toBe("Honey Nut Cheerios");
+  });
+
+  it("retries a 503 once", async () => {
+    const fetch = vi.fn().mockResolvedValueOnce(json({}, 503)).mockResolvedValueOnce(json(offHit));
+    const r = await lookupPackaged(cheerios, { fetch, env, timeoutMs: 1000 });
+    expect(r.kind).toBe("found");
+    expect(fetch).toHaveBeenCalledTimes(2);
+  });
+
+  it("skips Open Food Facts without a contact email, and respects the search limits", async () => {
+    const fetch = vi.fn(async () => json({ items: [] }));
+    const allowSearch = vi.fn(async (db: string) => db !== "upcitemdb");
+    const errors = vi.spyOn(console, "error").mockImplementation(() => {});
+    const r = await lookupPackaged(cheerios, { fetch, env: {}, allowSearch, timeoutMs: 1000 });
+    expect(r.kind).toBe("none");
+    expect(fetch).not.toHaveBeenCalled(); // no OFF without email; UPCitemdb over its limit
+    errors.mockRestore();
+  });
+
+  it("returns none when every database fails", async () => {
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const fetch = vi.fn(async () => {
+      throw new Error("network down");
+    });
+    expect((await lookupPackaged(cheerios, { fetch, env, timeoutMs: 1000 })).kind).toBe("none");
+    warn.mockRestore();
+  });
+});
