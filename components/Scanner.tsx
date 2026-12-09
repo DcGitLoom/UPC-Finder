@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState, type ChangeEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
 import ResultCard from "./ResultCard";
 import { resizeImage } from "@/lib/resizeImage";
@@ -23,6 +23,14 @@ export default function Scanner() {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
   const [view, setView] = useState<View>({ kind: "ready" });
+  const panelRef = useRef<HTMLDivElement>(null);
+
+  // When a new screen appears, move focus to its heading so screen readers
+  // and keyboard users land on what changed.
+  useEffect(() => {
+    if (view.kind === "ready" || view.kind === "loading") return;
+    panelRef.current?.querySelector<HTMLElement>("h2")?.focus();
+  }, [view]);
 
   function openCamera() {
     inputRef.current?.click();
@@ -84,7 +92,7 @@ export default function Scanner() {
     "min-h-16 w-full rounded-xl bg-primary text-xl font-bold text-white hover:bg-primary-hover disabled:opacity-60";
 
   return (
-    <div className="flex flex-col gap-5">
+    <div ref={panelRef} className="flex flex-col gap-5">
       <input
         ref={inputRef}
         type="file"
@@ -174,7 +182,9 @@ export default function Scanner() {
 function Message({ title, body, children }: { title: string; body: string; children: React.ReactNode }) {
   return (
     <section role="alert" className="flex flex-col gap-4">
-      <h2 className="text-xl font-semibold">{title}</h2>
+      <h2 tabIndex={-1} className="text-xl font-semibold outline-none">
+        {title}
+      </h2>
       <p className="rounded-xl border-2 border-warn-border bg-warn-bg p-3 text-lg font-semibold">{body}</p>
       {children}
     </section>

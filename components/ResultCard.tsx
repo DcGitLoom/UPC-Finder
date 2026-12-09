@@ -8,7 +8,7 @@ import { MSG } from "@/lib/messages";
 
 function describe(product: Product): string[] {
   const title = [product.brand, product.name].filter(Boolean).join(" ");
-  const details = [product.size, product.variant, product.organic ? "Organic" : ""].filter(Boolean).join(" · ");
+  const details = [product.size, product.variant, product.organic ? "Organic" : ""].filter(Boolean).join(", ");
   return [title || product.name, details].filter(Boolean);
 }
 
@@ -48,26 +48,37 @@ export default function ResultCard({ product, code }: { product: Product; code?:
 
   return (
     <section aria-live="polite" className="flex flex-col gap-4">
-      {!code && <h2 className="text-xl font-semibold">{MSG.notFoundTitle}</h2>}
+      {!code && (
+        <h2 tabIndex={-1} className="text-xl font-semibold outline-none">
+          {MSG.notFoundTitle}
+        </h2>
+      )}
       {!code && <p className="text-muted">{MSG.notFoundBody}</p>}
-      <div>
-        <p className="text-xl font-semibold">{title}</p>
-        {details && <p className="text-lg text-muted">{details}</p>}
+      <div className="min-w-0">
+        {code ? (
+          <h2 tabIndex={-1} className="break-words text-xl font-semibold outline-none">
+            {title}
+          </h2>
+        ) : (
+          <p className="break-words text-xl font-semibold">{title}</p>
+        )}
+        {details && <p className="break-words text-lg text-muted">{details}</p>}
       </div>
       {code && (
-        <div className="rounded-xl border-2 border-line p-4">
+        <div className="rounded-md border-[3px] border-foreground p-4">
           <p className="text-base font-semibold text-muted">{code.kind}</p>
           <p
             ref={codeRef}
             data-testid="code"
-            className="select-all break-words font-mono text-[44px] font-bold leading-tight tracking-wide"
+            translate="no"
+            className="select-all break-words font-mono text-[44px] font-bold leading-tight tracking-wide tabular-nums"
           >
             {formatCode(code.kind, code.value)}
           </p>
           <button
             type="button"
             onClick={copy}
-            className="mt-3 min-h-16 w-full rounded-xl border-2 border-primary text-xl font-bold text-primary"
+            className="mt-3 min-h-16 w-full rounded-xl border-2 border-primary text-xl font-bold text-primary hover:bg-primary/10"
           >
             {copied ? MSG.copied : MSG.copy}
           </button>

@@ -22,6 +22,7 @@ export const MSG = {
   unlockTitle: "Enter the store passcode",
   unlockLabel: "Store passcode",
   unlock: "Unlock",
+  checking: "Checking…",
   show: "Show",
   hide: "Hide",
   wrongPasscode: "Wrong passcode, try again.",

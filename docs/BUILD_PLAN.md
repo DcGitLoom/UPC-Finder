@@ -99,6 +99,13 @@ Five phases, each ending with something that works. Phases 1 to 3 fit in a weeke
 - [ ] Add the UPC check-digit test as an extra check on every database result
 - [ ] Add the confidence banner and the "Not sure, call the department" fallback
 
+#### Phase 2 notes
+
+- **No barcode reading in the app.** Items that still have a barcode go through the store's own scanners. This app is only for items with no code.
+- **Open Food Facts User-Agent.** Every request must send a custom User-Agent: `ProductCodeFinder/0.1 (contact email)`. The email comes from a server env var (`OFF_CONTACT_EMAIL`), so it never sits in the code or on GitHub.
+- **Open Food Facts rate limits.** Name searches are limited to 10 per minute, so cache lookups. Cache each search (brand + name + size) in Upstash, with the in-memory version as backup, for about 7 days. Repeat items then don't spend a search, and a cached miss is remembered too. When the limit is hit, show "not found", never a guess.
+- **Credit.** Any result that used Open Food Facts shows a small "Product data: Open Food Facts" line under the code (their data license requires attribution).
+
 ### Phase 3: Test it yourself (a few shifts)
 
 - [ ] Try 30 real items without codes: produce, bakery, grocery, general merchandise

@@ -28,6 +28,13 @@
 html {
   font-size: 18px; /* body text is never below 18px */
   -webkit-text-size-adjust: 100%;
+  touch-action: manipulation; /* no double-tap zoom delay */
+  -webkit-tap-highlight-color: rgb(10 61 145 / 0.15);
+}
+
+h1,
+h2 {
+  text-wrap: balance;
 }
 
 body {

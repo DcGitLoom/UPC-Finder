@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
 import { MSG } from "@/lib/messages";
 
@@ -12,11 +12,17 @@ export default function PasscodeScreen() {
   const [visible, setVisible] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  function showError(message: string) {
+    setError(message);
+    inputRef.current?.focus();
+  }
 
   async function onSubmit(event: FormEvent) {
     event.preventDefault();
     if (passcode.length < MIN_LENGTH) {
-      setError(MSG.tooShort);
+      showError(MSG.tooShort);
       return;
     }
     setBusy(true);
@@ -32,12 +38,10 @@ export default function PasscodeScreen() {
         return;
       }
       const body = (await res.json().catch(() => ({}))) as { status?: string };
-      setError(
-        body.status === "locked_out" ? MSG.lockedOut : body.status === "setup" ? MSG.setup : MSG.wrongPasscode,
-      );
       setPasscode("");
+      showError(body.status === "locked_out" ? MSG.lockedOut : body.status === "setup" ? MSG.setup : MSG.wrongPasscode);
     } catch {
-      setError(MSG.offlineBody);
+      showError(MSG.offlineBody);
     } finally {
       setBusy(false);
     }
@@ -51,6 +55,7 @@ export default function PasscodeScreen() {
       </label>
       <div className="flex gap-2">
         <input
+          ref={inputRef}
           id="passcode"
           name="passcode"
           type={visible ? "text" : "password"}
@@ -70,7 +75,7 @@ export default function PasscodeScreen() {
           type="button"
           onClick={() => setVisible((v) => !v)}
           aria-pressed={visible}
-          className="min-h-16 min-w-20 rounded-xl border-2 border-foreground px-3 font-semibold"
+          className="min-h-16 min-w-20 rounded-xl border-2 border-foreground px-3 font-semibold hover:bg-foreground/10"
         >
           {visible ? MSG.hide : MSG.show}
         </button>
@@ -85,7 +90,7 @@ export default function PasscodeScreen() {
         disabled={busy}
         className="min-h-16 w-full rounded-xl bg-primary text-xl font-bold text-white hover:bg-primary-hover disabled:opacity-60"
       >
-        {busy ? "…" : MSG.unlock}
+        {busy ? MSG.checking : MSG.unlock}
       </button>
     </form>
   );

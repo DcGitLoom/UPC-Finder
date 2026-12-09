@@ -19,7 +19,8 @@ Users are store associates, many not comfortable with technology. Every screen m
 | Database (from Phase 4) | Supabase Postgres with Row Level Security | Users, allowlist, scan log |
 | AI | Gemini API, Flash-Lite model (`gemini-flash-lite-latest`), free tier, via `lib/ai.ts` | About 500 requests/day and 15/minute per project (check AI Studio for the real current numbers) |
 | AI fallback (optional, paid) | Claude Haiku 5.5 via the Anthropic API | Used once per scan only when Gemini hits its limit or has a server error and `ANTHROPIC_API_KEY` is set; about $0.0001 per scan; keep a Console spend limit. `AI_PROVIDER=claude` swaps the order. Same prompt, same JSON |
-| UPC lookup | Free product databases (Open Food Facts for food; a UPC lookup API for general merchandise) | The code must come from a database, never from the AI |
+| UPC lookup | Free product databases (Open Food Facts for food; a UPC lookup API for general merchandise) | The code must come from a database, never from the AI. Open Food Facts: custom User-Agent `ProductCodeFinder/0.1 (<OFF_CONTACT_EMAIL>)`, name searches max 10/min so cache lookups (~7 days), and show "Product data: Open Food Facts" on results that used it |
+| Shared limits | Upstash Redis free tier (`@upstash/redis`, `@upstash/ratelimit`) | Optional; without it the limits run in memory per server instance |
 | Produce | Standard PLU list stored in the repo as JSON | No AI or network needed for the code |
 
 Do not add paid services, a billing account, or anything that can create a bill. The only exception is the optional Claude fallback above, which the owner approved.
@@ -34,6 +35,8 @@ Do not add paid services, a billing account, or anything that can create a bill.
 6. Produce: match the name to the PLU JSON (organic adds a leading 9). Packaged: search the product databases by brand + name + size, then keep only candidates whose UPC passes the check digit (an extra safety check on database results).
 7. Server logs the scan (see Tracking) and returns the result.
 8. Result screen: product name, size, variant, the code in very large digits, a **Copy** button, and **Scan another**. Low confidence or no match shows a yellow banner: "Not sure. Please call the department."
+
+The app never reads barcodes: items with a barcode go through the store's own scanners.
 
 Never let the AI supply a code. Codes come only from the PLU JSON or a product database. If there is no match, the answer is "not found", never a guess.
 
@@ -60,7 +63,7 @@ All access checks live in one server module, e.g. `lib/access.ts`, exposing one 
 
 - `STORE_PASSCODE` is a server-only env var. The passcode screen POSTs it to `/api/unlock`; the server compares in constant time and sets an `HttpOnly`, `Secure`, `SameSite=Strict` signed cookie (signed with `SESSION_SECRET`).
 - Slow down repeated wrong passcodes (short delay; friendly "Wrong passcode, try again").
-- No database. The daily limit is Gemini's own free-tier limit; when Gemini says the limit is reached, show the friendly "daily limit reached" screen.
+- No database. Limits live in `lib/limits.ts`: Upstash Redis (free tier) when `UPSTASH_REDIS_REST_URL`/`_TOKEN` are set, otherwise the same rules in memory (and if Upstash fails, per call). See "Limits" below.
 
 ### Before Phase 4: Google sign-in and usage tracking
 
@@ -107,9 +110,18 @@ In this order: valid Supabase token -> email is on the allowlist -> user is unde
 
 ### Limits
 
-- Per-user cap: 50 scans/day (configurable env var `USER_DAILY_CAP`).
-- Store-wide cap: 450/day (`STORE_DAILY_CAP`), kept under the Gemini free limit so the app degrades with a friendly message instead of errors.
-- Count from the `scans` table for the current day in the store's time zone (`STORE_TZ`, e.g. `America/Regina`).
+All enforced on the server in `lib/limits.ts` (Upstash Redis, in-memory backup):
+
+- Passcode lockout (Phases 1–3): 10 wrong tries from one IP locks it out for 15 minutes. Only a keyed hash of the IP is stored, and it expires.
+- Per-device: 10 scans per minute (`@upstash/ratelimit`), keyed by the device id inside the signed session cookie (by user id from Phase 4). Shows "Too many scans right now".
+- Store-wide cap: 450 AI calls/day (`STORE_DAILY_CAP`), kept under the Gemini free limit so the app degrades with a friendly message instead of errors. Resets at midnight in `STORE_TZ` (default `America/Regina`). A Claude fallback call reserves one more slot in the same cap.
+- From Phase 4, per-user cap: 50 scans/day (`USER_DAILY_CAP`), counted from the `scans` table for the current day in `STORE_TZ`.
+
+### Gemini 429 rules (`lib/ai.ts`)
+
+- Read `quotaId` and `retryDelay` from the error details.
+- `quotaId` contains `PerMinute` (or there is no `quotaId`): wait `retryDelay` (max 10 s) and retry Gemini once. If it is still limited, show "Too many scans right now". Never fall back to Claude and never show "Daily limit" for this.
+- `quotaId` contains `PerDay`: that is the daily limit. Fall back to Claude if configured and the store cap allows it, otherwise show "Daily limit reached".
 
 ### Admin page (`/admin`, admins only)
 

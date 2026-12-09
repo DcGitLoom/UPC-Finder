@@ -10,7 +10,9 @@ import { MSG } from "@/lib/messages";
 export default function Home() {
   return (
     <main className="mx-auto flex w-full max-w-md flex-1 flex-col px-4 pb-8 pt-5">
-      <h1 className="mb-5 text-center text-2xl font-bold">{MSG.appName}</h1>
+      <h1 className="mb-5 text-center text-2xl font-bold" translate="no">
+        {MSG.appName}
+      </h1>
       <Suspense fallback={<p className="text-center text-muted">Loading…</p>}>
         <Gate />
       </Suspense>
