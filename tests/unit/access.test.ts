@@ -14,7 +14,7 @@ describe("unlock and checkAccess", () => {
     const access = checkAccessCookie(result.cookie.value, ENV, 2000);
     expect(access.ok).toBe(true);
     if (access.ok) {
-      expect(access.caller.userId).toBeNull();
+      expect(access.caller).not.toHaveProperty("userId");
       expect(access.caller.deviceId).toMatch(/^[A-Za-z0-9_-]{16,}$/);
     }
   });

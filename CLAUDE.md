@@ -8,7 +8,8 @@ Phased build plan, accuracy safeguards and rollout checklist: `docs/BUILD_PLAN.m
 
 - Plan first, then build in small steps; run tests after each step.
 - Use the `frontend-design` and `web-design-guidelines` skills (in `.claude/skills/`) for any UI work. The project's own design rules (sentence case, plain words) win where they differ.
-- Use the security skills to review anything touching sign-in, the database, the API route or secrets.
+- Use the security skills to review anything touching the passcode, stored data, the API route or secrets.
+- No sign-in or accounts, ever: the shared store passcode is the only access control, and usage numbers are anonymous totals.
 - Keep everything on free tiers. Never add a billing account or paid service. One approved exception: the optional Claude Haiku fallback in `lib/ai.ts` (paid, about $0.0001 per scan), which runs only when `ANTHROPIC_API_KEY` is set; keep a monthly spend limit on it.
 - This project uses Next.js 16 with Cache Components. Read the guide in `node_modules/next/dist/docs/` before changing Next.js code (see `AGENTS.md`).
 - Never commit `.env*` files or keys.
@@ -38,10 +39,3 @@ See `.env.example`.
 - `STORE_DAILY_CAP` (default 450 AI calls/day, Claude fallback calls included)
 - `STORE_TZ` (default `America/Regina`; the daily cap resets at midnight here)
 - `OFF_CONTACT_EMAIL` (Phase 2; goes in the Open Food Facts User-Agent)
-
-From Phase 4 (sign-in):
-
-- `SUPABASE_SERVICE_ROLE_KEY`
-- `NEXT_PUBLIC_SUPABASE_URL` (public)
-- `NEXT_PUBLIC_SUPABASE_ANON_KEY` (public, safe only because RLS is on)
-- `USER_DAILY_CAP` (default 50)

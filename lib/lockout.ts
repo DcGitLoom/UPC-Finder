@@ -4,8 +4,7 @@
  * written to disk or a database.
  *
  * Best-effort: each server instance has its own memory and a restart clears
- * it. Good enough while one person tests; sign-in replaces the passcode
- * before the Phase 4 pilot.
+ * it. Set Upstash for a shared lockout across instances.
  */
 export const MAX_TRIES = 10;
 export const LOCK_MS = 15 * 60 * 1000;

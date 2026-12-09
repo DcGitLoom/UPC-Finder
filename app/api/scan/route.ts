@@ -29,7 +29,7 @@ export async function POST(request: NextRequest) {
 
   // Server-side limits (never only in the UI).
   const limits = getLimits();
-  const who = access.caller.userId ?? access.caller.deviceId;
+  const who = access.caller.deviceId;
   if (!(await limits.allowDeviceScan(who))) return reply({ status: "busy" }, 429);
   if (!(await limits.reserveStoreCall())) return reply({ status: "limit" });
 

@@ -3,9 +3,9 @@ import type { Caller } from "./access";
 import type { ScanResult } from "./scan-types";
 
 /*
- * Usage logging. Does nothing in Phases 1-3 (no database while testing alone).
- * In Phase 4 this writes one row to the `scans` table (see the skill) for
- * signed-in callers. Never store photos, IP addresses or device details.
+ * Usage numbers. Does nothing yet. When added, it may only bump anonymous
+ * daily totals (scans, found, not found): never anything that identifies a
+ * person, such as photos, IP addresses, device ids or emails.
  */
 export async function recordScan(caller: Caller, result: ScanResult): Promise<void> {
   void caller;

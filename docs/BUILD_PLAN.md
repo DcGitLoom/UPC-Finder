@@ -28,7 +28,7 @@ The web page runs in the phone's browser, so nobody installs anything. A small s
 
 Every piece has a free tier that covers one store. Nobody pays anything; the app runs on one Gemini API key that you own.
 
-**Access:** during Phases 1 to 3 (testing alone) the app is protected by a shared store passcode. Before the Phase 4 pilot it switches to Google sign-in with an email allowlist, per-user daily limits, a scan log and an admin page. The code keeps all access checks in one place so this switch doesn't touch the scan logic.
+**Access:** the app is protected by a shared store passcode in every phase. There is no sign-in and no accounts, so associates never give an email or any personal detail. Usage is counted only as anonymous daily totals.
 
 | Piece | Free option | Limit to watch |
 | --- | --- | --- |
@@ -37,7 +37,6 @@ Every piece has a free tier that covers one store. Nobody pays anything; the app
 | Hosting | Vercel Hobby or Cloudflare Pages (free) | Free plans are for personal, non-commercial projects. |
 | Web address | Free subdomain, e.g. `codefinder.vercel.app` | None |
 | PLU codes for produce | Standard PLU list saved inside the app | None, works without AI |
-| Sign-in, allowlist, scan log (from Phase 4) | Supabase free plan (Google sign-in, Postgres with Row Level Security) | Free projects pause after a week with no use |
 
 Two rules that keep it free:
 
@@ -86,7 +85,7 @@ Five phases, each ending with something that works. Phases 1 to 3 fit in a weeke
 
 ### Phase 1: Working prototype (1 day)
 
-- [ ] Passcode screen; access checks live in one server module so sign-in can replace it later
+- [ ] Passcode screen; access checks live in one server module
 - [ ] One page with a big "Scan product" button that opens the phone's rear camera
 - [ ] Shrink the photo on the phone (about 800 px wide) so it uploads fast and uses fewer tokens
 - [ ] Server function that holds the key, checks access, sends the photo plus the fixed prompt to Gemini, and returns the product description
@@ -129,9 +128,9 @@ Five phases, each ending with something that works. Phases 1 to 3 fit in a weeke
 ### Phase 4: Pilot with coworkers (2 weeks)
 
 - [ ] Get your manager's OK first (see the next section)
-- [ ] Replace the passcode with Google sign-in (Supabase) and an email allowlist
-- [ ] Add per-user and store-wide daily limits, the scan log with correct/wrong feedback, and the admin page
-- [ ] Show the one-screen privacy notice at first sign-in
+- [ ] Keep the shared passcode (no sign-in); give it to pilot coworkers in person
+- [ ] Anonymous usage numbers: daily scan totals with optional right/wrong taps, plus Vercel Web Analytics
+- [ ] Show a short privacy note on the passcode screen: no account, no photos kept, nothing that identifies you
 - [ ] Show 3 or 4 coworkers how to add the page to their home screen like an app
 - [ ] Ask after one week: was it faster, and did it ever give a wrong code?
 

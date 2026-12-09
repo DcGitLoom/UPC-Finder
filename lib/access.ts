@@ -4,14 +4,12 @@ import { SESSION_COOKIE, SESSION_MAX_AGE_S, createSessionValue, safeEqual, verif
 
 /*
  * THE access module. Every route asks this file who the caller is.
- * Phases 1-3: a shared store passcode. Before Phase 4, only this file changes
- * (to Supabase Google sign-in + email allowlist + daily caps); routes and scan
- * logic stay the same.
+ * Access is a shared store passcode. There is no sign-in and no accounts, by
+ * design: associates never give an email or any personal detail.
  */
 
 export type Caller = {
-  userId: string | null; // set from Phase 4 (sign-in)
-  deviceId: string; // Phases 1-3: from the signed session cookie
+  deviceId: string; // random id from the signed session cookie; identifies no person
   role: "associate" | "admin";
 };
 export type AccessResult = { ok: true; caller: Caller } | { ok: false; reason: "signed_out" };
@@ -41,7 +39,7 @@ export function readConfig(env: Env = process.env): Config | null {
 export function checkAccessCookie(cookieValue: string | undefined, env: Env = process.env, now = Date.now()): AccessResult {
   const config = readConfig(env);
   const deviceId = config ? verifySessionValue(cookieValue, config.secret, config.passcode, now) : null;
-  if (deviceId) return { ok: true, caller: { userId: null, deviceId, role: "associate" } };
+  if (deviceId) return { ok: true, caller: { deviceId, role: "associate" } };
   return { ok: false, reason: "signed_out" };
 }
 
