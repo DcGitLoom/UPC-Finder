@@ -13,6 +13,8 @@
   "dependencies": {
     "@anthropic-ai/sdk": "^1.18.0",
     "@google/genai": "^3.8.0",
+    "@upstash/ratelimit": "^2.2.4",
+    "@upstash/redis": "^1.41.1",
     "next": "16.5.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",

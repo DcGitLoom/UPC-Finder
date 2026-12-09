@@ -1,6 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
 import {
   AiBadReplyError,
+  AiBusyError,
+  MAX_RETRY_WAIT_MS,
+  geminiProvider,
+  readQuotaInfo,
   AiLimitError,
   AiServerError,
   PROMPT,
@@ -108,5 +112,105 @@ describe("provider order from env", () => {
   });
   it("no Anthropic key: Gemini only", () => {
     expect(providersFromEnv({ GEMINI_API_KEY: "g" }).map((p) => p.name)).toEqual(["gemini"]);
+  });
+});
+
+/* ---------- Gemini 429: per-minute vs per-day ---------- */
+
+
+/** Shaped like the SDK's APIError: HTTP status plus the parsed Google error body. */
+function gemini429(quotaId: string | null, retryDelay?: string) {
+  const details: unknown[] = [];
+  if (quotaId) {
+    details.push({
+      "@type": "type.googleapis.com/google.rpc.QuotaFailure",
+      violations: [{ quotaMetric: "generativelanguage.googleapis.com/generate_requests", quotaId }],
+    });
+  }
+  if (retryDelay) details.push({ "@type": "type.googleapis.com/google.rpc.RetryInfo", retryDelay });
+  const err = new Error("429 RESOURCE_EXHAUSTED") as Error & { status: number; error: unknown };
+  err.status = 429;
+  err.error = { error: { code: 429, status: "RESOURCE_EXHAUSTED", message: "Quota exceeded", details } };
+  return err;
+}
+
+const OK_JSON = JSON.stringify(PRODUCT);
+const PER_MINUTE = "GenerateRequestsPerMinutePerProjectPerModel-FreeTier";
+const PER_DAY = "GenerateRequestsPerDayPerProjectPerModel-FreeTier";
+
+describe("reading Gemini 429 details", () => {
+  it("finds a per-minute quota and its retry delay", () => {
+    expect(readQuotaInfo(gemini429(PER_MINUTE, "7s"))).toEqual({ kind: "per_minute", retryDelayMs: 7000 });
+  });
+  it("finds a per-day quota", () => {
+    expect(readQuotaInfo(gemini429(PER_DAY, "30s")).kind).toBe("per_day");
+  });
+  it("caps the wait at 10 seconds", () => {
+    expect(readQuotaInfo(gemini429(PER_MINUTE, "54.2s")).retryDelayMs).toBe(MAX_RETRY_WAIT_MS);
+  });
+  it("reads details that only appear as JSON text in the message", () => {
+    const err = Object.assign(new Error(`got status: 429. {"error":{"details":[{"violations":[{"quotaId":"${PER_DAY}"}]}]}}`), { status: 429 });
+    expect(readQuotaInfo(err).kind).toBe("per_day");
+  });
+  it("treats a 429 with no quotaId as short-term", () => {
+    expect(readQuotaInfo(gemini429(null)).kind).toBe("unknown");
+  });
+});
+
+describe("Gemini provider 429 handling", () => {
+  const IMG = { base64: "AAAA", mimeType: "image/jpeg" as const };
+
+  it("PerMinute: waits retryDelay, retries Gemini once, succeeds", async () => {
+    const call = vi.fn().mockRejectedValueOnce(gemini429(PER_MINUTE, "3s")).mockResolvedValueOnce(OK_JSON);
+    const sleep = vi.fn(async () => {});
+    const gemini = geminiProvider("k", "m", { call, sleep });
+    expect(await gemini.describe(IMG)).toEqual(PRODUCT);
+    expect(sleep).toHaveBeenCalledWith(3000);
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
+  it("PerMinute twice: busy, no Claude fallback, not 'daily limit'", async () => {
+    const call = vi.fn().mockRejectedValue(gemini429(PER_MINUTE, "20s"));
+    const sleep = vi.fn(async () => {});
+    const gemini = geminiProvider("k", "m", { call, sleep });
+    await expect(gemini.describe(IMG)).rejects.toBeInstanceOf(AiBusyError);
+    expect(sleep).toHaveBeenCalledWith(10_000); // capped
+    expect(call).toHaveBeenCalledTimes(2); // one retry only
+
+    const claude = fake("claude", PRODUCT);
+    expect(await describeWith([gemini, claude.provider], IMG)).toEqual({ ok: false, reason: "busy" });
+    expect(claude.describe).not.toHaveBeenCalled();
+  });
+
+  it("PerDay: no wait, no retry, Claude fallback answers", async () => {
+    const call = vi.fn().mockRejectedValue(gemini429(PER_DAY, "40s"));
+    const sleep = vi.fn(async () => {});
+    const gemini = geminiProvider("k", "m", { call, sleep });
+    const claude = fake("claude", PRODUCT);
+    expect(await describeWith([gemini, claude.provider], IMG)).toEqual({ ok: true, product: PRODUCT, provider: "claude" });
+    expect(sleep).not.toHaveBeenCalled();
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("PerDay without a Claude key: daily limit", async () => {
+    const gemini = geminiProvider("k", "m", { call: vi.fn().mockRejectedValue(gemini429(PER_DAY)), sleep: vi.fn() });
+    expect(await describeWith([gemini], IMG)).toEqual({ ok: false, reason: "limit" });
+  });
+
+  it("PerDay, but the store cap won't allow the Claude call: daily limit", async () => {
+    const gemini = geminiProvider("k", "m", { call: vi.fn().mockRejectedValue(gemini429(PER_DAY)), sleep: vi.fn() });
+    const claude = fake("claude", PRODUCT);
+    const result = await describeWith([gemini, claude.provider], IMG, { reserveFallback: async () => false });
+    expect(result).toEqual({ ok: false, reason: "limit" });
+    expect(claude.describe).not.toHaveBeenCalled();
+  });
+
+  it("server error: no retry wait, Claude fallback (counted against the cap)", async () => {
+    const err = Object.assign(new Error("503"), { status: 503 });
+    const gemini = geminiProvider("k", "m", { call: vi.fn().mockRejectedValue(err), sleep: vi.fn() });
+    const claude = fake("claude", PRODUCT);
+    const reserve = vi.fn(async () => true);
+    expect(await describeWith([gemini, claude.provider], IMG, { reserveFallback: reserve })).toMatchObject({ ok: true, provider: "claude" });
+    expect(reserve).toHaveBeenCalledTimes(1);
   });
 });

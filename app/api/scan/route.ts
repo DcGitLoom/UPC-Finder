@@ -3,6 +3,7 @@ import { checkAccess } from "@/lib/access";
 import { scanProduct } from "@/lib/scan";
 import { readImageUpload, MAX_UPLOAD_BYTES } from "@/lib/upload";
 import { recordScan } from "@/lib/usage";
+import { getLimits } from "@/lib/limits";
 import type { ScanResponse } from "@/lib/scan-types";
 
 function reply(body: ScanResponse, status = 200) {
@@ -26,8 +27,15 @@ export async function POST(request: NextRequest) {
   const upload = await readImageUpload(form.get("photo"));
   if (!upload.ok) return reply({ status: "bad_image" }, 400);
 
+  // Server-side limits (never only in the UI).
+  const limits = getLimits();
+  const who = access.caller.userId ?? access.caller.deviceId;
+  if (!(await limits.allowDeviceScan(who))) return reply({ status: "busy" }, 429);
+  if (!(await limits.reserveStoreCall())) return reply({ status: "limit" });
+
   try {
-    const result = await scanProduct(upload.image);
+    // A Claude fallback call reserves one more slot in the same daily cap.
+    const result = await scanProduct(upload.image, { reserveFallback: () => limits.reserveStoreCall() });
     await recordScan(access.caller, result);
     return reply(result);
   } catch (e) {

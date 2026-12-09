@@ -12,6 +12,8 @@ export const MSG = {
   notFoundBody: "We think this is:",
   limitTitle: "Daily limit reached",
   limitBody: "Try again tomorrow. For now, please call the department.",
+  busyTitle: "Too many scans right now",
+  busyBody: "Wait one minute, then try again.",
   offlineTitle: "No connection",
   offlineBody: "Check Wi-Fi or data, then try again.",
   errorTitle: "Something went wrong",

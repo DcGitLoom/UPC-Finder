@@ -12,6 +12,7 @@ type View =
   | { kind: "loading" }
   | { kind: "result"; response: Extract<ScanResponse, { status: "found" | "not_found" }> }
   | { kind: "limit" }
+  | { kind: "busy" }
   | { kind: "offline" }
   | { kind: "bad_image" }
   | { kind: "error" };
@@ -62,6 +63,9 @@ export default function Scanner() {
           break;
         case "limit":
           setView({ kind: "limit" });
+          break;
+        case "busy":
+          setView({ kind: "busy" });
           break;
         case "bad_image":
           setView({ kind: "bad_image" });
@@ -126,6 +130,14 @@ export default function Scanner() {
 
       {view.kind === "limit" && (
         <Message title={MSG.limitTitle} body={MSG.limitBody}>
+          <button type="button" onClick={() => setView({ kind: "ready" })} className={primaryButton}>
+            {MSG.tryAgain}
+          </button>
+        </Message>
+      )}
+
+      {view.kind === "busy" && (
+        <Message title={MSG.busyTitle} body={MSG.busyBody}>
           <button type="button" onClick={() => setView({ kind: "ready" })} className={primaryButton}>
             {MSG.tryAgain}
           </button>

@@ -53,8 +53,10 @@ const GEMINI_SCHEMA = {
 export type ImageMime = "image/jpeg" | "image/png" | "image/webp";
 export type ImageInput = { base64: string; mimeType: ImageMime };
 
-/** The provider is out of free requests (HTTP 429). */
+/** The provider's DAILY quota is used up. Falls back to the other provider. */
 export class AiLimitError extends Error {}
+/** A short-term (per-minute) limit is still hit after one wait and retry. No fallback. */
+export class AiBusyError extends Error {}
 /** The provider had a server, overload, timeout or network problem. */
 export class AiServerError extends Error {}
 /** Bad request, refusal, or a reply that doesn't match ProductSchema. */
@@ -68,7 +70,7 @@ export type Provider = {
 
 export type DescribeResult =
   | { ok: true; product: Product; provider: ProviderName }
-  | { ok: false; reason: "limit" | "error" };
+  | { ok: false; reason: "limit" | "busy" | "error" };
 
 const TIMEOUT_MS = 20_000;
 
@@ -86,41 +88,103 @@ function statusOf(e: unknown): number | undefined {
   return undefined;
 }
 
+/* ---------- Gemini 429 details ---------- */
+
+export const MAX_RETRY_WAIT_MS = 10_000;
+const DEFAULT_RETRY_WAIT_MS = 2_000;
+
+export type QuotaKind = "per_day" | "per_minute" | "unknown";
+export type QuotaInfo = { kind: QuotaKind; retryDelayMs: number };
+
+/**
+ * Read quotaId and retryDelay from a Gemini 429 error. Google puts them in
+ * the error body's "details" (QuotaFailure.violations[].quotaId and
+ * RetryInfo.retryDelay, e.g. "7s"). The exact nesting can vary, so this walks
+ * the whole error object and also checks any JSON text in its message.
+ */
+export function readQuotaInfo(error: unknown): QuotaInfo {
+  const quotaIds: string[] = [];
+  let retryDelay: string | undefined;
+  const seen = new Set<unknown>();
+
+  function scanText(text: string) {
+    for (const m of text.matchAll(/"quotaId"\s*:\s*"([^"]+)"/g)) quotaIds.push(m[1]);
+    const delay = text.match(/"retryDelay"\s*:\s*"([^"]+)"/);
+    if (delay && !retryDelay) retryDelay = delay[1];
+  }
+
+  function walk(value: unknown, depth: number) {
+    if (depth > 8 || value === null || value === undefined) return;
+    if (typeof value === "string") {
+      if (value.includes("quotaId") || value.includes("retryDelay")) scanText(value);
+      return;
+    }
+    if (typeof value !== "object" || seen.has(value)) return;
+    seen.add(value);
+    for (const key of Object.getOwnPropertyNames(value)) {
+      if (key === "rawResponse" || key === "headers") continue;
+      const child = (value as Record<string, unknown>)[key];
+      if (key === "quotaId" && typeof child === "string") quotaIds.push(child);
+      else if (key === "retryDelay" && typeof child === "string" && !retryDelay) retryDelay = child;
+      else walk(child, depth + 1);
+    }
+  }
+  walk(error, 0);
+
+  // A daily quota wins: waiting a few seconds won't help.
+  const kind: QuotaKind = quotaIds.some((id) => id.includes("PerDay"))
+    ? "per_day"
+    : quotaIds.some((id) => id.includes("PerMinute"))
+      ? "per_minute"
+      : "unknown";
+
+  const seconds = retryDelay ? Number.parseFloat(retryDelay) : NaN;
+  const retryDelayMs = Number.isFinite(seconds) && seconds >= 0
+    ? Math.min(Math.round(seconds * 1000), MAX_RETRY_WAIT_MS)
+    : DEFAULT_RETRY_WAIT_MS;
+  return { kind, retryDelayMs };
+}
+
 /* ---------- Gemini ---------- */
 
-export function geminiProvider(apiKey: string, model: string): Provider {
-  const ai = new GoogleGenAI({ apiKey });
+type GeminiCall = (image: ImageInput) => Promise<string | undefined>;
+export type GeminiDeps = { call?: GeminiCall; sleep?: (ms: number) => Promise<void> };
+
+const realSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Gemini 429 rules:
+ * - quotaId with "PerDay": daily quota used up -> AiLimitError (Claude fallback / daily limit).
+ * - quotaId with "PerMinute" (or no quotaId): wait retryDelay (max 10 s), retry Gemini once.
+ *   Still 429 -> AiBusyError ("busy, try again in a minute"), no Claude fallback.
+ */
+export function geminiProvider(apiKey: string, model: string, deps: GeminiDeps = {}): Provider {
+  const call = deps.call ?? geminiCall(apiKey, model);
+  const sleep = deps.sleep ?? realSleep;
+
+  async function attempt(image: ImageInput, retried: boolean): Promise<string | undefined> {
+    try {
+      return await call(image);
+    } catch (e) {
+      const status = statusOf(e);
+      if (status === 429) {
+        const quota = readQuotaInfo(e);
+        if (quota.kind === "per_day") throw new AiLimitError("Gemini daily quota reached");
+        if (retried) throw new AiBusyError("Gemini per-minute limit still reached after retry");
+        await sleep(quota.retryDelayMs);
+        return attempt(image, true);
+      }
+      if (status === undefined || status >= 500) {
+        throw new AiServerError(`Gemini server or network error (${status ?? "network"})`);
+      }
+      throw new AiBadReplyError(`Gemini request failed (${status})`);
+    }
+  }
+
   return {
     name: "gemini",
     async describe(image) {
-      let text: string | undefined;
-      try {
-        const interaction = await ai.interactions.create(
-          {
-            model,
-            store: false, // don't keep the conversation on Google's side
-            input: [
-              { type: "text", text: PROMPT },
-              { type: "image", data: image.base64, mime_type: image.mimeType },
-            ],
-            response_format: {
-              type: "text",
-              mime_type: "application/json",
-              schema: GEMINI_SCHEMA,
-            },
-            generation_config: { max_output_tokens: 1024 },
-          },
-          { maxRetries: 0, timeout: TIMEOUT_MS },
-        );
-        text = interaction.output_text ?? undefined;
-      } catch (e) {
-        const status = statusOf(e);
-        if (status === 429) throw new AiLimitError("Gemini limit reached");
-        if (status === undefined || status >= 500) {
-          throw new AiServerError(`Gemini server or network error (${status ?? "network"})`);
-        }
-        throw new AiBadReplyError(`Gemini request failed (${status})`);
-      }
+      const text = await attempt(image, false);
       if (!text) throw new AiBadReplyError("Gemini returned no text");
       let json: unknown;
       try {
@@ -130,6 +194,30 @@ export function geminiProvider(apiKey: string, model: string): Provider {
       }
       return parseProduct(json);
     },
+  };
+}
+
+function geminiCall(apiKey: string, model: string): GeminiCall {
+  const ai = new GoogleGenAI({ apiKey });
+  return async (image) => {
+    const interaction = await ai.interactions.create(
+      {
+        model,
+        store: false, // don't keep the conversation on Google's side
+        input: [
+          { type: "text", text: PROMPT },
+          { type: "image", data: image.base64, mime_type: image.mimeType },
+        ],
+        response_format: {
+          type: "text",
+          mime_type: "application/json",
+          schema: GEMINI_SCHEMA,
+        },
+        generation_config: { max_output_tokens: 1024 },
+      },
+      { maxRetries: 0, timeout: TIMEOUT_MS },
+    );
+    return interaction.output_text ?? undefined;
   };
 }
 
@@ -192,12 +280,25 @@ export function providersFromEnv(env: Env = process.env): Provider[] {
   return ordered.filter((p): p is Provider => p !== null);
 }
 
+export type DescribeOptions = {
+  /**
+   * Called before the fallback provider is asked. Return false to skip it
+   * (for example, the store's daily cap is reached: fallback calls count too).
+   */
+  reserveFallback?: () => Promise<boolean>;
+};
+
 /**
- * Ask the main provider. If it hits its limit or has a server problem, ask the
- * other provider once (only if its key is set). Bad replies and refusals don't
- * fall back: they are plain errors.
+ * Ask the main provider. If its DAILY quota is used up or it has a server
+ * problem, ask the other provider once (only if its key is set and the
+ * store cap allows it). Per-minute limits, bad replies and refusals never
+ * fall back.
  */
-export async function describeWith(providers: Provider[], image: ImageInput): Promise<DescribeResult> {
+export async function describeWith(
+  providers: Provider[],
+  image: ImageInput,
+  options: DescribeOptions = {},
+): Promise<DescribeResult> {
   const [main, fallback] = providers;
   if (!main) {
     console.error("[ai] No AI provider configured: set GEMINI_API_KEY or ANTHROPIC_API_KEY");
@@ -206,22 +307,26 @@ export async function describeWith(providers: Provider[], image: ImageInput): Pr
   try {
     return { ok: true, product: await main.describe(image), provider: main.name };
   } catch (e) {
-    const retryable = e instanceof AiLimitError || e instanceof AiServerError;
     console.warn(`[ai] ${main.name} failed: ${e instanceof Error ? e.message : "unknown"}`);
-    if (!retryable || !fallback) {
-      return { ok: false, reason: e instanceof AiLimitError ? "limit" : "error" };
+    if (e instanceof AiBusyError) return { ok: false, reason: "busy" };
+    const firstReason = e instanceof AiLimitError ? "limit" : "error";
+    const retryable = e instanceof AiLimitError || e instanceof AiServerError;
+    if (!retryable || !fallback) return { ok: false, reason: firstReason };
+    if (options.reserveFallback && !(await options.reserveFallback())) {
+      return { ok: false, reason: "limit" };
     }
     try {
       return { ok: true, product: await fallback.describe(image), provider: fallback.name };
     } catch (e2) {
       console.warn(`[ai] ${fallback.name} failed: ${e2 instanceof Error ? e2.message : "unknown"}`);
-      const bothLimited = e instanceof AiLimitError && e2 instanceof AiLimitError;
-      return { ok: false, reason: bothLimited ? "limit" : "error" };
+      if (e2 instanceof AiLimitError && e instanceof AiLimitError) return { ok: false, reason: "limit" };
+      if (e2 instanceof AiBusyError) return { ok: false, reason: "busy" };
+      return { ok: false, reason: "error" };
     }
   }
 }
 
 /** The only function the rest of the app calls. */
-export function describeProduct(image: ImageInput): Promise<DescribeResult> {
-  return describeWith(providersFromEnv(), image);
+export function describeProduct(image: ImageInput, options: DescribeOptions = {}): Promise<DescribeResult> {
+  return describeWith(providersFromEnv(), image, options);
 }

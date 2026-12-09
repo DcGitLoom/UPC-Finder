@@ -122,6 +122,20 @@ test("daily limit screen", async ({ page }) => {
   await expect(page.getByRole("button", { name: "Scan product" })).toBeVisible();
 });
 
+test("11th scan in a minute from one phone shows the busy screen", async ({ page }) => {
+  await unlock(page);
+  for (let i = 1; i <= 10; i++) {
+    await scan(page);
+    await expect(page.getByRole("heading", { name: "No code found" })).toBeVisible();
+    await page.getByRole("button", { name: "Scan another" }).waitFor();
+    await page.evaluate(() => document.querySelector("h2")?.remove()); // so the next wait is fresh
+  }
+  await scan(page);
+  await expect(page.getByRole("heading", { name: "Too many scans right now" })).toBeVisible();
+  await expect(page.getByText("Daily limit reached")).toHaveCount(0);
+  await shot(page, "09-busy");
+});
+
 test("offline screen", async ({ page, context }) => {
   await unlock(page);
   await context.setOffline(true);

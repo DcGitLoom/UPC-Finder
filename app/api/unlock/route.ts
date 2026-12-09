@@ -12,7 +12,7 @@ export async function POST(request: NextRequest) {
     passcode = undefined;
   }
 
-  const result = unlock(passcode, clientIp(request.headers));
+  const result = await unlock(passcode, clientIp(request.headers));
 
   if (result.ok) {
     const response = NextResponse.json({ status: "ok" });
