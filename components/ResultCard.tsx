@@ -25,7 +25,7 @@ function Credit({ source }: { source: CodeSource }) {
   return text ? <p className="text-sm text-muted">{text}</p> : null;
 }
 
-/** The code in large digits with its own Copy button. `big` for a single result. */
+/** The code on one line with its own Copy button. `big` (single result) gets a thicker border. */
 function CodePanel({ code, big, children }: { code: ScanCode; big: boolean; children?: React.ReactNode }) {
   const [copied, setCopied] = useState(false);
   const codeRef = useRef<HTMLParagraphElement>(null);
@@ -53,14 +53,19 @@ function CodePanel({ code, big, children }: { code: ScanCode; big: boolean; chil
     <div className={`rounded-md border-foreground p-4 ${big ? "border-[3px]" : "border-2"}`}>
       {children}
       <p className="text-base font-semibold text-muted">{MSG.codeKind[code.kind]}</p>
-      <p
-        ref={codeRef}
-        data-testid="code"
-        translate="no"
-        className={`select-all break-words font-mono font-bold leading-tight tracking-wide tabular-nums ${big ? "text-[44px]" : "text-[34px]"}`}
-      >
-        {formatCode(code.kind, code.value)}
-      </p>
+      {/* One line on every phone: the size follows the box width (a 15-character
+          code is about 10 em wide in monospace), capped at 32 px. */}
+      <div className="@container">
+        <p
+          ref={codeRef}
+          data-testid="code"
+          translate="no"
+          style={{ fontSize: "min(32px, 100cqi / 10)" }}
+          className="select-all whitespace-nowrap font-mono font-bold leading-tight tabular-nums"
+        >
+          {formatCode(code.kind, code.value)}
+        </p>
+      </div>
       <button
         type="button"
         onClick={copy}

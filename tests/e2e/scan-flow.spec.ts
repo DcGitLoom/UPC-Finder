@@ -79,7 +79,7 @@ test("wrong passcode, then right passcode, then scan shows not found", async ({ 
   await expect(page.getByRole("button", { name: "Scan product" })).toBeVisible();
 });
 
-test("found screen shows a large grouped code and Copy works", async ({ page, context }) => {
+test("found screen shows the grouped code on one line and Copy works", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await unlock(page);
   await page.route("**/api/scan", (route) =>
@@ -104,8 +104,20 @@ test("found screen shows a large grouped code and Copy works", async ({ page, co
   await scan(page);
   const code = page.getByTestId("code");
   await expect(code).toHaveText("0 12345 67890 5");
-  const fontSize = await code.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
-  expect(fontSize).toBeGreaterThanOrEqual(40);
+  // One line, never cut off, on small, normal and large phones.
+  for (const width of [320, 360, 430]) {
+    await page.setViewportSize({ width, height: 800 });
+    const box = await code.evaluate((el) => {
+      const size = parseFloat(getComputedStyle(el).fontSize);
+      return { size, lines: Math.round(el.getBoundingClientRect().height / (size * 1.25)), clipped: el.scrollWidth > el.clientWidth };
+    });
+    expect(box.lines, `lines at ${width}px`).toBe(1);
+    expect(box.clipped, `clipped at ${width}px`).toBe(false);
+    expect(box.size).toBeGreaterThanOrEqual(24);
+    expect(box.size).toBeLessThanOrEqual(32);
+    await shot(page, `05-found-${width}`);
+  }
+  await page.setViewportSize({ width: 360, height: 800 });
   await expect(page.getByText("Not sure. Please call the department.")).toHaveCount(0);
   await expect(page.getByText("Sample Brand Test Crackers Original, 200 g")).toBeVisible();
   await expect(page.getByText("Product data: Open Food Facts")).toBeVisible();

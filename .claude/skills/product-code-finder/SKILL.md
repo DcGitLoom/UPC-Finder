@@ -112,7 +112,7 @@ All enforced on the server in `lib/limits.ts` (Upstash Redis, in-memory backup):
 ## Design rules
 
 - One main action per screen. The Scan button is at least 64 px tall and full width.
-- Body text at least 18 px; the code itself at least 40 px, monospace, with spaces between digit groups.
+- Body text at least 18 px. The code is monospace with spaces between digit groups, always on one line: its size follows the screen width (about 25 px on a 320 px phone, at most 32 px), the same for single results and pick-from-list options.
 - High contrast; works in bright store lighting. Respect `prefers-reduced-motion`.
 - Plain words only: "Scan product", "Copy code", "Not sure, call the department". No jargon like "API", "token", "error 429".
 - Every state has a screen: loading (with a short message), success, not found, daily limit reached, offline, signed out.
