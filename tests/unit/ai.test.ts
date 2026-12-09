@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import {
+  errorReason,
   AiBadReplyError,
   AiBusyError,
   MAX_RETRY_WAIT_MS,
@@ -212,5 +213,17 @@ describe("Gemini provider 429 handling", () => {
     const reserve = vi.fn(async () => true);
     expect(await describeWith([gemini, claude.provider], IMG, { reserveFallback: reserve })).toMatchObject({ ok: true, provider: "claude" });
     expect(reserve).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("errorReason (server log only)", () => {
+  it("pulls Google's message out of the error body", () => {
+    const body = JSON.stringify([{ error: { code: 400, message: "API key not valid. Please pass a valid API key.", status: "INVALID_ARGUMENT" } }]);
+    expect(errorReason({ status: 400, body })).toBe(": API key not valid. Please pass a valid API key.");
+    expect(errorReason({ status: 404, error: { error: { message: "Model 'x' not found." } } })).toBe(": Model 'x' not found.");
+  });
+  it("returns nothing when there is no message", () => {
+    expect(errorReason(new Error("boom"))).toBe("");
+    expect(errorReason(null)).toBe("");
   });
 });

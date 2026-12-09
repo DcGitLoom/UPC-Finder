@@ -147,6 +147,15 @@ export function readQuotaInfo(error: unknown): QuotaInfo {
 
 /* ---------- Gemini ---------- */
 
+/** Google's short error message, for the server log only (never sent to the phone). */
+export function errorReason(error: unknown): string {
+  if (!error || typeof error !== "object") return "";
+  const e = error as { body?: unknown; error?: unknown };
+  const raw = [e.body, e.error].map((v) => (typeof v === "string" ? v : JSON.stringify(v ?? ""))).join(" ");
+  const match = raw.match(/\\?"message\\?"\s*:\s*\\?"([^"\\]{1,200})/);
+  return match ? `: ${match[1]}` : "";
+}
+
 type GeminiCall = (image: ImageInput) => Promise<string | undefined>;
 export type GeminiDeps = { call?: GeminiCall; sleep?: (ms: number) => Promise<void> };
 
@@ -175,9 +184,9 @@ export function geminiProvider(apiKey: string, model: string, deps: GeminiDeps =
         return attempt(image, true);
       }
       if (status === undefined || status >= 500) {
-        throw new AiServerError(`Gemini server or network error (${status ?? "network"})`);
+        throw new AiServerError(`Gemini server or network error (${status ?? "network"})${errorReason(e)}`);
       }
-      throw new AiBadReplyError(`Gemini request failed (${status})`);
+      throw new AiBadReplyError(`Gemini request failed (${status})${errorReason(e)}`);
     }
   }
 
@@ -198,7 +207,8 @@ export function geminiProvider(apiKey: string, model: string, deps: GeminiDeps =
 }
 
 function geminiCall(apiKey: string, model: string): GeminiCall {
-  const ai = new GoogleGenAI({ apiKey });
+  // v1beta: the Interactions API only takes image input (and the "-latest" model alias) there.
+  const ai = new GoogleGenAI({ apiKey, apiVersion: "v1beta" });
   return async (image) => {
     const interaction = await ai.interactions.create(
       {
