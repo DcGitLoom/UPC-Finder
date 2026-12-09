@@ -170,6 +170,45 @@ test("produce: one PLU found", async ({ page }) => {
   await shot(page, "07-plu");
 });
 
+test("a saved photo can be used when the camera doesn't work", async ({ page }) => {
+  await unlock(page);
+  const chooser = page.getByRole("button", { name: "Choose a saved photo" });
+  await expect(chooser).toBeVisible();
+  // The picker has no capture attribute, so the phone offers its gallery and files.
+  await expect(page.getByTestId("photo-picker")).not.toHaveAttribute("capture");
+  await page.getByTestId("photo-picker").setInputFiles({ name: "saved.jpg", mimeType: "image/jpeg", buffer: await makePhoto(page) });
+  await expect(page.getByRole("heading", { name: "No code found" })).toBeVisible();
+});
+
+test("blocked camera: warning, fix-it steps and a camera check", async ({ page }) => {
+  await page.addInitScript(() => {
+    const status = { state: "denied", addEventListener() {}, removeEventListener() {} };
+    Object.defineProperty(navigator, "permissions", { value: { query: async () => status } });
+    Object.defineProperty(navigator, "mediaDevices", {
+      value: { getUserMedia: async () => { throw Object.assign(new Error("blocked"), { name: "NotAllowedError" }); } },
+    });
+  });
+  await unlock(page);
+  await expect(page.getByText("The camera is turned off for this page.")).toBeVisible();
+  // Tapping Scan product explains the fix instead of opening a black camera.
+  await page.getByRole("button", { name: "Scan product" }).click();
+  await expect(page.getByRole("heading", { name: "Turn on the camera" })).toBeVisible();
+  await expect(page.getByTestId("camera-steps").locator("li").first()).toBeVisible();
+  await page.getByRole("button", { name: "Check camera" }).click();
+  await expect(page.getByText("The camera is still turned off.")).toBeVisible();
+  const overflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+  expect(overflow).toBe(false);
+  await page.screenshot({ path: `${process.env.SHOTS_DIR ?? "test-results"}/camera-help.png`, fullPage: true });
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("button", { name: "Show me how to turn it on" })).toBeVisible();
+});
+
+test("camera help is available when the camera isn't blocked", async ({ page }) => {
+  await unlock(page);
+  await page.getByRole("button", { name: "Camera not working?" }).click();
+  await expect(page.getByRole("heading", { name: "Turn on the camera" })).toBeVisible();
+});
+
 test("daily limit screen", async ({ page }) => {
   await unlock(page);
   await page.route("**/api/scan", (route) => route.fulfill({ json: { status: "limit" } }));

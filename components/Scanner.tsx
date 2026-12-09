@@ -3,12 +3,15 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { useRouter } from "next/navigation";
 import ResultCard from "./ResultCard";
+import CameraHelp from "./CameraHelp";
+import { readCameraPermission, type CameraPermission } from "@/lib/camera";
 import { resizeImage } from "@/lib/resizeImage";
 import { MSG } from "@/lib/messages";
 import type { ScanResponse } from "@/lib/scan-types";
 
 type View =
   | { kind: "ready" }
+  | { kind: "camera_help" }
   | { kind: "loading" }
   | { kind: "result"; response: Extract<ScanResponse, { status: "found" | "choices" | "not_found" }> }
   | { kind: "limit" }
@@ -22,18 +25,43 @@ const REQUEST_TIMEOUT_MS = 45_000;
 export default function Scanner() {
   const router = useRouter();
   const inputRef = useRef<HTMLInputElement>(null);
+  const pickerRef = useRef<HTMLInputElement>(null);
   const [view, setView] = useState<View>({ kind: "ready" });
   const panelRef = useRef<HTMLDivElement>(null);
+  const [camera, setCamera] = useState<CameraPermission>("unknown");
+
+  // Check the camera permission without asking, and keep it up to date if
+  // the person changes it in settings while the page is open.
+  useEffect(() => {
+    let status: PermissionStatus | undefined;
+    const update = () => status && setCamera(status.state as CameraPermission);
+    readCameraPermission().then((read) => {
+      setCamera(read.state);
+      status = read.status;
+      status?.addEventListener("change", update);
+    });
+    return () => status?.removeEventListener("change", update);
+  }, []);
 
   // When a new screen appears, move focus to its heading so screen readers
   // and keyboard users land on what changed.
   useEffect(() => {
-    if (view.kind === "ready" || view.kind === "loading") return;
+    if (view.kind === "ready" || view.kind === "loading" || view.kind === "camera_help") return;
     panelRef.current?.querySelector<HTMLElement>("h2")?.focus();
   }, [view]);
 
   function openCamera() {
+    // A blocked camera opens as a black screen, so explain how to fix it instead.
+    if (camera === "denied") {
+      setView({ kind: "camera_help" });
+      return;
+    }
     inputRef.current?.click();
+  }
+
+  /** For phones where the in-browser camera shows a black screen: pick a photo taken with the camera app. */
+  function choosePhoto() {
+    pickerRef.current?.click();
   }
 
   async function onPhoto(event: ChangeEvent<HTMLInputElement>) {
@@ -89,6 +117,8 @@ export default function Scanner() {
     }
   }
 
+  const secondaryButton =
+    "min-h-14 w-full rounded-xl border-2 border-primary text-lg font-bold text-primary hover:bg-primary/10";
   const primaryButton =
     "min-h-16 w-full rounded-xl bg-primary text-xl font-bold text-white hover:bg-primary-hover disabled:opacity-60";
 
@@ -105,14 +135,53 @@ export default function Scanner() {
         aria-hidden="true"
         tabIndex={-1}
       />
+      <input
+        ref={pickerRef}
+        type="file"
+        accept="image/*"
+        onChange={onPhoto}
+        className="hidden"
+        data-testid="photo-picker"
+        aria-hidden="true"
+        tabIndex={-1}
+      />
 
       {view.kind === "ready" && (
         <>
+          {camera === "denied" && (
+            <div role="alert" className="flex flex-col gap-3 rounded-xl border-2 border-warn-border bg-warn-bg p-3">
+              <p className="text-lg font-semibold">{MSG.camera.blockedBanner}</p>
+              <button type="button" onClick={() => setView({ kind: "camera_help" })} className={secondaryButton}>
+                {MSG.camera.fixButton}
+              </button>
+            </div>
+          )}
           <button type="button" onClick={openCamera} className={`${primaryButton} min-h-20 text-2xl`}>
             {MSG.scan}
           </button>
           <p className="text-muted">{MSG.photoTip}</p>
+          <button type="button" onClick={choosePhoto} className={secondaryButton}>
+            {MSG.choosePhoto}
+          </button>
+          {camera !== "denied" && (
+            <button
+              type="button"
+              onClick={() => setView({ kind: "camera_help" })}
+              className="min-h-12 self-center px-3 text-lg font-semibold text-primary underline underline-offset-4"
+            >
+              {MSG.camera.helpButton}
+            </button>
+          )}
         </>
+      )}
+
+      {view.kind === "camera_help" && (
+        <CameraHelp
+          onBack={() => setView({ kind: "ready" })}
+          onChoosePhoto={choosePhoto}
+          primaryButton={primaryButton}
+          secondaryButton={secondaryButton}
+        />
       )}
 
       {view.kind === "loading" && (
