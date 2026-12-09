@@ -19,7 +19,7 @@ Users are store associates, many not comfortable with technology. Every screen m
 | Database (from Phase 4) | Supabase Postgres with Row Level Security | Users, allowlist, scan log |
 | AI | Gemini API, Flash-Lite model (`gemini-flash-lite-latest`), free tier, via `lib/ai.ts` | About 500 requests/day and 15/minute per project (check AI Studio for the real current numbers) |
 | AI fallback (optional, paid) | Claude Haiku 5.5 via the Anthropic API | Used once per scan only when Gemini hits its limit or has a server error and `ANTHROPIC_API_KEY` is set; about $0.0001 per scan; keep a Console spend limit. `AI_PROVIDER=claude` swaps the order. Same prompt, same JSON |
-| UPC lookup | Free product databases (Open Food Facts for food; a UPC lookup API for general merchandise) | The code must come from a database, never from the AI. Open Food Facts: custom User-Agent `ProductCodeFinder/0.1 (<OFF_CONTACT_EMAIL>)`, name searches max 10/min so cache lookups (~7 days), and show "Product data: Open Food Facts" on results that used it |
+| UPC lookup | Free product databases (Open Food Facts for food; a UPC lookup API for general merchandise) | The code must come from a database, never from the AI. Open Food Facts: custom User-Agent `ProductCodeFinder/0.1 (<OFF_CONTACT_EMAIL>)`, name searches max 10/min (the found-code cache keeps repeat items off it), and show "Product data: Open Food Facts" on results that used it |
 | Shared limits | Upstash Redis free tier (`@upstash/redis`, `@upstash/ratelimit`) | Optional; without it the limits run in memory per server instance |
 | Produce | Standard PLU list stored in the repo as JSON | No AI or network needed for the code |
 
@@ -33,6 +33,7 @@ Do not add paid services, a billing account, or anything that can create a bill.
 4. Server calls the access module (see "Access in two stages"); any failure returns a clear, friendly message.
 5. Server sends the image + the fixed prompt (below) to Gemini Flash-Lite and asks for JSON only: `type` (produce or packaged), `name`, `brand`, `size`, `variant`, `organic`, `confidence`. The schema has no code field; if Gemini's reply contains any number that looks like a UPC or PLU, ignore it.
 6. Produce: match the name to the PLU JSON (organic adds a leading 9). Packaged: search the product databases by brand + name + size, then keep only candidates whose UPC passes the check digit (an extra safety check on database results).
+   Before the lookup, check the found-code cache (Upstash, 24 h, key: type + brand + name + size + variant + organic, normalized). Store only found codes from confident answers that passed the check digit; never cache "not found" or low confidence. The AI is still called every scan.
 7. Server logs the scan (see Tracking) and returns the result.
 8. Result screen: product name, size, variant, the code in very large digits, a **Copy** button, and **Scan another**. Low confidence or no match shows a yellow banner: "Not sure. Please call the department."
 

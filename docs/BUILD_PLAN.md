@@ -98,12 +98,19 @@ Five phases, each ending with something that works. Phases 1 to 3 fit in a weeke
 - [ ] Search product databases for packaged UPCs (Open Food Facts for food, a free UPC lookup API for general merchandise)
 - [ ] Add the UPC check-digit test as an extra check on every database result
 - [ ] Add the confidence banner and the "Not sure, call the department" fallback
+- [ ] Add the found-code cache (see "Found-code cache" below)
 
 #### Phase 2 notes
 
 - **No barcode reading in the app.** Items that still have a barcode go through the store's own scanners. This app is only for items with no code.
 - **Open Food Facts User-Agent.** Every request must send a custom User-Agent: `ProductCodeFinder/0.1 (contact email)`. The email comes from a server env var (`OFF_CONTACT_EMAIL`), so it never sits in the code or on GitHub.
-- **Open Food Facts rate limits.** Name searches are limited to 10 per minute, so cache lookups. Cache each search (brand + name + size) in Upstash, with the in-memory version as backup, for about 7 days. Repeat items then don't spend a search, and a cached miss is remembered too. When the limit is hit, show "not found", never a guess.
+- **Open Food Facts rate limits.** Name searches are limited to 10 per minute. The found-code cache below keeps repeat items from spending a search. When the limit is hit, show "not found", never a guess.
+- **Found-code cache.** The AI is still called on every scan: the cache key comes from its answer, so the AI can't be skipped. The cache skips the code lookup after it.
+  - **Key:** `type`, `brand`, `name`, `size`, `variant` and `organic` from the AI answer, lower-cased with extra spaces removed. Brand, name and size alone aren't enough: two flavours in the same size, or organic and regular produce (organic PLUs start with 9), have different codes.
+  - **Value:** only the code and where it came from (PLU list, Open Food Facts, UPC API), so the credit line still shows on a cached result. No photo, user or device.
+  - **Store:** Upstash, key `pcf:code:<sha256 of the key>`, 24-hour expiry. In memory when the Upstash env vars are missing or Upstash fails.
+  - **Never cached:** "not found" results, low-confidence answers, and codes that fail the check digit. Low-confidence answers never read the cache either.
+  - **Tests:** a hit skips the lookup; a miss and a low-confidence answer don't write; a different variant or organic value doesn't match; entries expire after 24 hours (fake clock).
 - **Credit.** Any result that used Open Food Facts shows a small "Product data: Open Food Facts" line under the code (their data license requires attribution).
 
 ### Phase 3: Test it yourself (a few shifts)
