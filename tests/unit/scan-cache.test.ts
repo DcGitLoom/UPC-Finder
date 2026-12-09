@@ -189,6 +189,18 @@ describe("asking for another photo instead of guessing", () => {
     expect(JSON.stringify([first, last])).not.toMatch(/0670001/);
   });
 
+  it("looks up bagged produce like a package, never the loose PLU", async () => {
+    const { cache, lookup } = setup();
+    const plu = vi.fn();
+    const carrots: Product = { ...cheerios, type: "produce", brand: "", name: "Carrots", size: "1.36 kg" };
+    expect(await findCode(carrots, { cache, lookup, plu })).toMatchObject({ status: "found", source: "off" });
+    expect(plu).not.toHaveBeenCalled();
+    // Loose produce (no printed weight) still uses the PLU list.
+    const loose = vi.fn(() => ({ kind: "none" as const }));
+    await findCode({ ...carrots, size: "Large" }, { cache, lookup: vi.fn(), plu: loose });
+    expect(loose).toHaveBeenCalled();
+  });
+
   it("still finds a confirmed code on the first photo", async () => {
     const { cache, lookup } = setup();
     expect(await findCode(cheerios, { cache, lookup })).toMatchObject({ status: "found" });

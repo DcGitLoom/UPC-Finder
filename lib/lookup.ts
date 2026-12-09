@@ -101,7 +101,9 @@ export function pickPackaged(product: Product, candidates: Candidate[]): Package
     })
     .filter(
       (s) =>
-        s.nameScore >= NAME_COVERAGE &&
+        // The name the AI gave ("Potato Chips") is often a category the listing leaves out
+        // ("Pringles BBQ"): brand, flavour and size all matching is as strong as the name.
+        (s.nameScore >= NAME_COVERAGE || (s.brandOk && variant.length > 0 && s.variantScore === 1 && s.sizeOk)) &&
         (brand.length === 0 || s.brandOk || s.noBrand) &&
         // Every word of the flavour or type the AI read must be in the listing:
         // "Grilled Cheese & Tomato" soup is not "Tomato" soup.
@@ -274,10 +276,13 @@ export async function lookupPackaged(product: Product, deps: LookupDeps = {}): P
   const withBrand = [product.brand, product.name].filter(Boolean).join(" ");
   const withoutBrand = [product.name, product.variant].filter(Boolean).join(" ");
   // Products sold in Canada first, then any country (many listings have no country).
-  const texts = withoutBrand !== withBrand ? [withBrand, withoutBrand] : [withBrand];
+  // The search needs every word, so also try the words most packages and listings share:
+  // "Pringles BBQ" finds "Pringles BBQ 203 g" where "Pringles Potato Chips" finds nothing.
+  const brandVariant = product.brand && product.variant ? `${product.brand} ${product.variant}` : "";
+  const texts = [...new Set([withBrand, withoutBrand, brandVariant].filter(Boolean))];
   const service = (canadaOnly: boolean): [string, (p: Product, d: Required<LookupDeps>) => Promise<Candidate[]>][] =>
     texts.map((text) => [
-      `Open Food Facts search service (${canadaOnly ? "Canada" : "all countries"}: ${text === withBrand ? "brand" : "no brand"})`,
+      `Open Food Facts search service (${canadaOnly ? "Canada" : "all countries"}: ${text === withBrand ? "brand" : text === brandVariant ? "brand and variant" : "no brand"})`,
       (_, d) => searchOffService(text, d, canadaOnly),
     ]);
   const searches: [string, (p: Product, d: Required<LookupDeps>) => Promise<Candidate[]>][] = [

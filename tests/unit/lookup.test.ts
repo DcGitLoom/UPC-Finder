@@ -26,6 +26,15 @@ const CHEERIOS = [
 ];
 
 describe("pickPackaged", () => {
+  it("accepts a listing without the AI's category name when brand, flavour and size match", () => {
+    const pringles = [cand("0064100124028", "Pringles BBQ", "pringles", "203 gr"), cand("0064100119352", "Pringles BBQ", "pringles", "68g")];
+    const chips = product({ brand: "Pringles", name: "Potato Chips", variant: "BBQ", size: "203 g" });
+    expect(pickPackaged(chips, pringles)).toMatchObject({ kind: "found", option: { code: { value: "064100124028" } } });
+    // Without the size match, the name rule still applies.
+    expect(pickPackaged({ ...chips, size: "150 g" }, pringles).kind).toBe("none");
+    expect(pickPackaged({ ...chips, variant: "" }, pringles).kind).toBe("none");
+  });
+
   it("finds the code when brand, name and size all match", () => {
     const r = pickPackaged(product({ brand: "General Mills", name: "Honey Nut Cheerios", size: "10.8 oz" }), CHEERIOS);
     expect(r).toMatchObject({ kind: "found", option: { code: { kind: "UPC", value: "016000124790" } }, source: "off" });
@@ -207,6 +216,18 @@ describe("lookupPackaged", () => {
       "General Mills Honey Nut Cheerios",
       "Honey Nut Cheerios",
     ]);
+  });
+
+  it("also searches brand and flavour alone, where the AI's name is a category", async () => {
+    const fetch = vi.fn(async (url: string) =>
+      url.includes("Pringles%20BBQ") || url.includes("Pringles+BBQ")
+        ? json({ hits: [{ code: "0064100124028", product_name: "Pringles BBQ", brands: ["xx:pringles"], quantity: "203 gr", countries: ["en:canada"] }] })
+        : json({ hits: [] }),
+    );
+    const chips = product({ brand: "Pringles", name: "Potato Chips", variant: "BBQ", size: "203 g" });
+    const r = await lookupPackaged(chips, { fetch: fetch as unknown as typeof globalThis.fetch, env, timeoutMs: 1000 });
+    expect(r).toMatchObject({ kind: "found", option: { code: { value: "064100124028" } } });
+    expect(new URL(fetch.mock.calls.at(-1)![0]).searchParams.get("q")).toBe('Pringles BBQ countries:"en:canada"');
   });
 
   it("retries a 503 once", async () => {

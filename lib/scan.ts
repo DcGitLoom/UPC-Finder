@@ -3,6 +3,7 @@ import { describeProduct, type DescribeOptions, type Photos, type Product } from
 import { getCodeCache, isValidCode, type CodeCache } from "./code-cache";
 import { lookupPackaged, type LookupDeps, type PackagedMatch } from "./lookup";
 import { matchPlu, type PluMatch } from "./plu";
+import { parseSize } from "./sizes";
 import type { RetakeReason, ScanResult } from "./scan-types";
 
 /*
@@ -56,9 +57,12 @@ export async function findCode(product: Product, deps: FindCodeDeps = {}): Promi
   const cached = await cache.get(product).catch(() => null);
   if (cached) return { status: "found", product, ...cached };
 
-  const result = product.type === "produce" ? fromPlu(product, deps) : await fromDatabase(product, deps);
+  // Produce in a bag or clamshell with a printed weight has its own barcode: the PLU is
+  // only for loose produce, so a bag is looked up like any packaged item.
+  const bagged = product.type === "produce" && parseSize(product.size).length > 0;
+  const result = product.type === "produce" && !bagged ? fromPlu(product, deps) : await fromDatabase(product, deps);
   // No confirmed code: a better photo may help; a list of unconfirmed codes would be a guess.
-  if (result.status === "not_found") return unsure(product.type === "produce" ? "unclear" : "no_match");
+  if (result.status === "not_found") return unsure(product.type === "produce" && !bagged ? "unclear" : "no_match");
 
   if (result.status === "found" && isValidCode(result.code)) {
     const { code, source, match } = result;

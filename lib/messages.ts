@@ -56,7 +56,7 @@ export const MSG = {
     blockedBanner: "The camera is turned off for this page.",
     fixButton: "Show me how to turn it on",
     title: "Turn on the camera",
-    intro: "Follow these steps on your phone:",
+    intro: "Follow these steps on this device:",
     check: "Check camera",
     checking: "Checking the camera…",
     granted: "The camera is on. Tap Scan product to try again.",

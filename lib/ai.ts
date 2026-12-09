@@ -13,6 +13,7 @@ import { z } from "zod";
  */
 export const PROMPT = `Identify the retail product in this photo as sold at Walmart Canada (a store in Saskatoon, Saskatchewan).
 If it is fresh produce, return its common English name and whether it is organic.
+If the produce is in a bag or package with a printed weight, give that weight as the size; for loose produce leave the size empty.
 Otherwise, read the brand, product name, size and variant from the package.
 Canadian packages are often bilingual: use the English words only.
 Give the size as printed, metric first (for example "284 mL" or "400 g").
