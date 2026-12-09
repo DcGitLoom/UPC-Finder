@@ -1,0 +1,168 @@
+import { test, expect, type Page } from "@playwright/test";
+
+const PASSCODE = "test-pass-1234";
+const SHOTS = process.env.SHOTS_DIR;
+
+async function shot(page: Page, name: string) {
+  if (SHOTS) await page.screenshot({ path: `${SHOTS}/${name}.png`, fullPage: true });
+}
+
+/** A real JPEG made by the browser, larger than the 800 px resize target. */
+async function makePhoto(page: Page): Promise<Buffer> {
+  const b64 = await page.evaluate(() => {
+    const c = document.createElement("canvas");
+    c.width = 1600;
+    c.height = 1200;
+    const ctx = c.getContext("2d")!;
+    ctx.fillStyle = "#c0392b";
+    ctx.fillRect(0, 0, c.width, c.height);
+    return c.toDataURL("image/jpeg", 0.9).split(",")[1];
+  });
+  return Buffer.from(b64, "base64");
+}
+
+async function unlock(page: Page) {
+  await page.goto("/");
+  await page.getByLabel("Store passcode").fill(PASSCODE);
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.getByRole("button", { name: "Scan product" })).toBeVisible();
+}
+
+async function scan(page: Page) {
+  await page.getByTestId("photo-input").setInputFiles({
+    name: "product.jpg",
+    mimeType: "image/jpeg",
+    buffer: await makePhoto(page),
+  });
+}
+
+test("wrong passcode, then right passcode, then scan shows not found", async ({ page }) => {
+  await page.goto("/");
+  await expect(page).toHaveTitle("Product Code Finder");
+  await shot(page, "01-passcode");
+
+  // Too short: caught in the browser, no request.
+  await page.getByLabel("Store passcode").fill("short");
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.locator("#passcode-error")).toHaveText("The passcode has at least 8 characters.");
+
+  await page.getByLabel("Store passcode").fill("wrong-passcode");
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.locator("#passcode-error")).toHaveText("Wrong passcode, try again.");
+  await shot(page, "02-wrong-passcode");
+
+  await page.getByLabel("Store passcode").fill(PASSCODE);
+  await page.getByRole("button", { name: "Unlock" }).click();
+  const scanButton = page.getByRole("button", { name: "Scan product" });
+  await expect(scanButton).toBeVisible();
+  const box = await scanButton.boundingBox();
+  expect(box!.height).toBeGreaterThanOrEqual(64);
+  expect(box!.width).toBeGreaterThan(300);
+  await shot(page, "03-ready");
+
+  // Check the photo is shrunk and sent as a JPEG.
+  const requestPromise = page.waitForRequest("**/api/scan");
+  await scan(page);
+  const request = await requestPromise;
+  const size = Number((await request.allHeaders())["content-length"]);
+  expect(size).toBeGreaterThan(0);
+  expect(size).toBeLessThan(200_000); // 1600x1200 photo shrunk to 800 px JPEG
+
+  await expect(page.getByRole("heading", { name: "No code found" })).toBeVisible();
+  await expect(page.getByText("Sample Brand Test Crackers")).toBeVisible();
+  await expect(page.getByText("Not sure. Please call the department.")).toBeVisible();
+  await expect(page.getByRole("button", { name: "Scan another" })).toBeVisible();
+  await shot(page, "04-not-found");
+
+  // Still signed in after a reload.
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Scan product" })).toBeVisible();
+});
+
+test("found screen shows a large grouped code and Copy works", async ({ page, context }) => {
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  await unlock(page);
+  await page.route("**/api/scan", (route) =>
+    route.fulfill({
+      json: {
+        status: "found",
+        code: { kind: "UPC", value: "012345678905" },
+        product: {
+          type: "packaged",
+          name: "Test Crackers",
+          brand: "Sample Brand",
+          size: "200 g",
+          variant: "Original",
+          organic: false,
+          confidence: "high",
+        },
+      },
+    }),
+  );
+  await scan(page);
+  const code = page.getByTestId("code");
+  await expect(code).toHaveText("0 12345 67890 5");
+  const fontSize = await code.evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+  expect(fontSize).toBeGreaterThanOrEqual(40);
+  await expect(page.getByText("Not sure. Please call the department.")).toHaveCount(0);
+  await shot(page, "05-found");
+
+  await page.getByRole("button", { name: "Copy code" }).click();
+  await expect(page.getByRole("button", { name: "Copied" })).toBeVisible();
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("012345678905");
+});
+
+test("daily limit screen", async ({ page }) => {
+  await unlock(page);
+  await page.route("**/api/scan", (route) => route.fulfill({ json: { status: "limit" } }));
+  await scan(page);
+  await expect(page.getByRole("heading", { name: "Daily limit reached" })).toBeVisible();
+  await shot(page, "06-limit");
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("button", { name: "Scan product" })).toBeVisible();
+});
+
+test("offline screen", async ({ page, context }) => {
+  await unlock(page);
+  await context.setOffline(true);
+  await scan(page);
+  await expect(page.getByRole("heading", { name: "No connection" })).toBeVisible();
+  await shot(page, "07-offline");
+  await context.setOffline(false);
+});
+
+test("scan without a session is refused by the server", async ({ request }) => {
+  const res = await request.post("/api/scan", { multipart: { photo: { name: "a.jpg", mimeType: "image/jpeg", buffer: Buffer.from([0xff, 0xd8, 0xff]) } } });
+  expect(res.status()).toBe(401);
+  expect(await res.json()).toEqual({ status: "signed_out" });
+});
+
+test("security headers are set", async ({ request }) => {
+  const res = await request.get("/");
+  const h = res.headers();
+  expect(h["content-security-policy"]).toContain("frame-ancestors 'none'");
+  expect(h["x-content-type-options"]).toBe("nosniff");
+  expect(h["referrer-policy"]).toBe("no-referrer");
+  expect(h["x-powered-by"]).toBeUndefined();
+});
+
+test("10 wrong tries lock this IP out", async ({ browser }) => {
+  test.setTimeout(90_000);
+  // A separate made-up IP so the other tests aren't locked out.
+  const context = await browser.newContext({ extraHTTPHeaders: { "x-forwarded-for": "203.0.113.77" } });
+  const page = await context.newPage();
+  await page.goto("/");
+  for (let i = 1; i <= 10; i++) {
+    await page.getByLabel("Store passcode").fill(`wrong-try-${i}`);
+    await page.getByRole("button", { name: "Unlock" }).click();
+    await expect(page.getByRole("button", { name: "Unlock" })).toBeEnabled();
+  }
+  await expect(page.locator("#passcode-error")).toHaveText("Too many tries. Wait 15 minutes and try again.");
+  // Even the right passcode is refused now.
+  await page.getByLabel("Store passcode").fill(PASSCODE);
+  await page.getByRole("button", { name: "Unlock" }).click();
+  await expect(page.getByRole("button", { name: "Unlock" })).toBeEnabled();
+  await expect(page.locator("#passcode-error")).toHaveText("Too many tries. Wait 15 minutes and try again.");
+  await shot(page, "08-locked-out");
+  await context.close();
+});

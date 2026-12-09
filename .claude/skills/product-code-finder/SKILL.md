@@ -1,0 +1,156 @@
+---
+name: product-code-finder
+description: Build, change or review the Product Code Finder app (photo of an unlabeled store product -> UPC or PLU). Use for any work on its scan flow, Gemini call, code lookup, sign-in, usage tracking, security or UI.
+---
+
+# Product Code Finder
+
+A free, phone-first web app for retail associates. They take one photo of a product that has no barcode or PLU sticker, and the app shows the product's UPC or PLU so they can look the price up in the store's own system. The app NEVER shows or guesses a price.
+
+Users are store associates, many not comfortable with technology. Every screen must work for someone who has never used the app before.
+
+## Stack (all free tiers)
+
+| Part | Choice | Notes |
+| --- | --- | --- |
+| Front end | Next.js (App Router) + TypeScript + Tailwind | Runs in the phone browser; installable as a PWA |
+| Hosting + server functions | Vercel Hobby | Gemini key and Supabase service key live only in Vercel env vars |
+| Access | Phases 1–3: shared store passcode. From Phase 4: Supabase Auth with Google sign-in | See "Access in two stages" |
+| Database (from Phase 4) | Supabase Postgres with Row Level Security | Users, allowlist, scan log |
+| AI | Gemini API, Flash-Lite model (`gemini-flash-lite-latest`), free tier, via `lib/ai.ts` | About 500 requests/day and 15/minute per project (check AI Studio for the real current numbers) |
+| AI fallback (optional, paid) | Claude Haiku 5.5 via the Anthropic API | Used once per scan only when Gemini hits its limit or has a server error and `ANTHROPIC_API_KEY` is set; about $0.0001 per scan; keep a Console spend limit. `AI_PROVIDER=claude` swaps the order. Same prompt, same JSON |
+| UPC lookup | Free product databases (Open Food Facts for food; a UPC lookup API for general merchandise) | The code must come from a database, never from the AI |
+| Produce | Standard PLU list stored in the repo as JSON | No AI or network needed for the code |
+
+Do not add paid services, a billing account, or anything that can create a bill. The only exception is the optional Claude fallback above, which the owner approved.
+
+## Scan flow
+
+1. User taps **Scan product**; the rear camera opens (`<input type="file" accept="image/*" capture="environment">`).
+2. Client resizes the photo to about 800 px wide, JPEG quality 0.7, and strips EXIF data.
+3. Client POSTs it to `/api/scan` with its access credential (passcode session cookie in Phases 1–3; Supabase access token from Phase 4).
+4. Server calls the access module (see "Access in two stages"); any failure returns a clear, friendly message.
+5. Server sends the image + the fixed prompt (below) to Gemini Flash-Lite and asks for JSON only: `type` (produce or packaged), `name`, `brand`, `size`, `variant`, `organic`, `confidence`. The schema has no code field; if Gemini's reply contains any number that looks like a UPC or PLU, ignore it.
+6. Produce: match the name to the PLU JSON (organic adds a leading 9). Packaged: search the product databases by brand + name + size, then keep only candidates whose UPC passes the check digit (an extra safety check on database results).
+7. Server logs the scan (see Tracking) and returns the result.
+8. Result screen: product name, size, variant, the code in very large digits, a **Copy** button, and **Scan another**. Low confidence or no match shows a yellow banner: "Not sure. Please call the department."
+
+Never let the AI supply a code. Codes come only from the PLU JSON or a product database. If there is no match, the answer is "not found", never a guess.
+
+### Fixed Gemini prompt
+
+```
+Identify the retail product in this photo as sold at Walmart.
+If it is fresh produce, return its common name and whether it is organic.
+Otherwise, read the brand, product name, size and variant from the package.
+Reply only with JSON:
+{"type": "produce" | "packaged", "name": "", "brand": "",
+ "size": "", "variant": "", "organic": true | false,
+ "confidence": "high" | "medium" | "low"}
+Do not include any UPC, PLU or barcode number. If you cannot tell what the product is, use "confidence": "low".
+```
+
+"Walmart" may appear only in this server-side prompt, never in anything users can see (app name, icons, manifest, page titles, screens, messages).
+
+## Access in two stages
+
+All access checks live in one server module, e.g. `lib/access.ts`, exposing one function such as `checkAccess(request) -> { ok: true, caller: { userId: string | null, role } } | { ok: false, reason }`. `/api/scan` and every other route call only this function, so moving from the passcode to sign-in replaces the module's internals, not the scan logic. Usage logging goes through a similar interface (`recordScan(caller, result)`) that is a no-op in Phases 1–3.
+
+### Phases 1–3: shared store passcode (testing alone)
+
+- `STORE_PASSCODE` is a server-only env var. The passcode screen POSTs it to `/api/unlock`; the server compares in constant time and sets an `HttpOnly`, `Secure`, `SameSite=Strict` signed cookie (signed with `SESSION_SECRET`).
+- Slow down repeated wrong passcodes (short delay; friendly "Wrong passcode, try again").
+- No database. The daily limit is Gemini's own free-tier limit; when Gemini says the limit is reached, show the friendly "daily limit reached" screen.
+
+### Before Phase 4: Google sign-in and usage tracking
+
+Build everything below and switch `checkAccess` to it before any coworker uses the app.
+
+## Sign-in and usage tracking (from Phase 4)
+
+Goal: know who uses the app, how often, and how accurate it is, while storing as little personal data as possible.
+
+### Tables
+
+```sql
+-- Who is allowed in. Only a manager/admin adds rows.
+create table allowed_emails (
+  email text primary key,
+  role text not null default 'associate' check (role in ('associate','admin')),
+  added_at timestamptz not null default now()
+);
+
+-- One row per scan. No photos are ever stored.
+create table scans (
+  id bigint generated always as identity primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  created_at timestamptz not null default now(),
+  item_type text check (item_type in ('produce','packaged','unknown')),
+  product_name text,
+  code text,
+  confidence text check (confidence in ('high','medium','low')),
+  outcome text check (outcome in ('found','not_found','error','limit')),
+  feedback text check (feedback in ('correct','wrong'))   -- user taps after checking in the store system
+);
+create index scans_user_day on scans (user_id, created_at);
+```
+
+### Row Level Security (turn it on for every table)
+
+- `allowed_emails`: no access from the browser at all. Only the server (service role) reads it.
+- `scans`: a signed-in user may `select` only rows where `user_id = auth.uid()`, and may `update` only the `feedback` column of their own rows. Inserts happen only on the server.
+- Admins see everyone's scans through a server route that checks `role = 'admin'`, never through a browser query with broad access.
+
+### Access checks (Phase 4 version of `checkAccess`)
+
+In this order: valid Supabase token -> email is on the allowlist -> user is under their daily scan cap -> store is under its daily total. Any failure returns a clear, friendly message.
+
+### Limits
+
+- Per-user cap: 50 scans/day (configurable env var `USER_DAILY_CAP`).
+- Store-wide cap: 450/day (`STORE_DAILY_CAP`), kept under the Gemini free limit so the app degrades with a friendly message instead of errors.
+- Count from the `scans` table for the current day in the store's time zone (`STORE_TZ`, e.g. `America/Regina`).
+
+### Admin page (`/admin`, admins only)
+
+- Scans per day and per user (last 14 days)
+- Accuracy: share of scans marked `correct` vs `wrong`
+- Most common items not found, so the prompt or PLU list can be improved
+- Add or remove allowed emails
+
+### Privacy rules
+
+- Store only: email (via Supabase Auth), scan time, product name, code, confidence, outcome, feedback.
+- Never store photos, location, device details or IP addresses in the app database.
+- Delete scan rows older than 90 days (scheduled SQL or a cron route).
+- Show a one-screen notice at first sign-in: what is logged, why, and who can see it.
+
+## Security checklist (check before every deploy)
+
+- [ ] `GEMINI_API_KEY` and `SUPABASE_SERVICE_ROLE_KEY` exist only in server env vars; nothing secret uses the `NEXT_PUBLIC_` prefix
+- [ ] `.env*` files are in `.gitignore`; no keys in commits (run a secret scan before pushing)
+- [ ] `/api/scan` checks access on the server on every request (passcode cookie in Phases 1–3, Supabase token from Phase 4)
+- [ ] `STORE_PASSCODE` and `SESSION_SECRET` are server-only; the passcode is compared in constant time and wrong guesses are slowed down
+- [ ] (Phase 4) RLS is enabled on every table; test as a normal user that other users' rows are invisible
+- [ ] Uploads: reject anything that isn't an image or is over 2 MB
+- [ ] Rate limits enforced on the server, not only in the UI
+- [ ] Error messages never include stack traces, keys or raw Gemini responses
+- [ ] Security headers set (Content-Security-Policy, `X-Content-Type-Options: nosniff`, `Referrer-Policy`)
+- [ ] Dependencies up to date; `npm audit` has no high or critical issues
+- [ ] No retailer name, logos or trademarks anywhere users can see (the retailer name may appear only in the server-side Gemini prompt)
+- [ ] No code shown to users comes from Gemini; every code traces to the PLU JSON or a product database
+
+## Design rules
+
+- One main action per screen. The Scan button is at least 64 px tall and full width.
+- Body text at least 18 px; the code itself at least 40 px, monospace, with spaces between digit groups.
+- High contrast; works in bright store lighting. Respect `prefers-reduced-motion`.
+- Plain words only: "Scan product", "Copy code", "Not sure, call the department". No jargon like "API", "token", "error 429".
+- Every state has a screen: loading (with a short message), success, not found, daily limit reached, offline, signed out.
+- Test on a small Android phone screen (360 px wide) first.
+
+## Testing
+
+- Unit tests: UPC-A check digit, PLU lookup (including organic prefix), ignoring any code in Gemini's reply, passcode check. From Phase 4: daily-cap counting across midnight in `STORE_TZ`.
+- A fixture set of at least 30 real product photos with known correct codes; a script reports how many come back correct, wrong or not found. Wrong codes with high confidence are the worst failure: treat any as a release blocker.
+- Browser test of the full flow on a mobile viewport (Phases 1–3: passcode, scan, copy; from Phase 4: sign in, scan, copy, feedback).

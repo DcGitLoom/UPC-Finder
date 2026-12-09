@@ -1,0 +1,37 @@
+import { NextResponse, type NextRequest } from "next/server";
+import { checkAccess } from "@/lib/access";
+import { scanProduct } from "@/lib/scan";
+import { readImageUpload, MAX_UPLOAD_BYTES } from "@/lib/upload";
+import { recordScan } from "@/lib/usage";
+import type { ScanResponse } from "@/lib/scan-types";
+
+function reply(body: ScanResponse, status = 200) {
+  return NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
+}
+
+export async function POST(request: NextRequest) {
+  const access = checkAccess(request);
+  if (!access.ok) return reply({ status: "signed_out" }, 401);
+
+  // Reject oversized uploads before reading the body.
+  const declared = Number(request.headers.get("content-length") ?? "0");
+  if (declared > MAX_UPLOAD_BYTES + 64 * 1024) return reply({ status: "bad_image" }, 413);
+
+  let form: FormData;
+  try {
+    form = await request.formData();
+  } catch {
+    return reply({ status: "bad_image" }, 400);
+  }
+  const upload = await readImageUpload(form.get("photo"));
+  if (!upload.ok) return reply({ status: "bad_image" }, 400);
+
+  try {
+    const result = await scanProduct(upload.image);
+    await recordScan(access.caller, result);
+    return reply(result);
+  } catch (e) {
+    console.error("[scan] unexpected error:", e instanceof Error ? e.message : "unknown");
+    return reply({ status: "error" });
+  }
+}
