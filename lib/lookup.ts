@@ -14,7 +14,15 @@ import { parseSize, sizesMatch } from "./sizes";
  */
 
 export type Source = "off" | "upcitemdb";
-export type Candidate = { code: ShelfCode; name: string; brand: string; size: string; source: Source };
+export type Candidate = {
+  code: ShelfCode;
+  name: string;
+  brand: string;
+  size: string;
+  source: Source;
+  /** The database lists it as sold in Canada. */
+  canada?: boolean;
+};
 export type PackagedOption = { code: ShelfCode; label: string; size: string };
 export type PackagedMatch =
   | { kind: "found"; option: PackagedOption; source: Source }
@@ -46,6 +54,15 @@ function words(text: string): string[] {
 function coverage(need: string[], have: Set<string>): number {
   if (need.length === 0) return 1;
   return need.filter((w) => have.has(w)).length / need.length;
+}
+
+/**
+ * A code used on products made for the Canadian market: a 12-digit UPC
+ * (shared by Canada and the US) or an EAN with a GS1 Canada prefix (754, 755).
+ * Other EANs belong to imports or to listings from other countries.
+ */
+export function isCanadianCode(code: ShelfCode): boolean {
+  return code.kind === "UPC" || /^75[45]/.test(code.value);
 }
 
 function labelOf(c: Candidate): string {
@@ -96,8 +113,10 @@ export function pickPackaged(product: Product, candidates: Candidate[]): Package
   const exact = scored.filter((s) => s.sizeOk);
   // A matching size wins; listings with no size can only be offered to check.
   let pool = exact.length > 0 ? exact : scored;
-  // Stores here sell the 12-digit UPC version; drop imported EAN-only listings if a UPC fits.
-  if (pool.some((s) => s.c.code.kind === "UPC")) pool = pool.filter((s) => s.c.code.kind === "UPC");
+  // The store is in Canada: prefer listings sold in Canada, then Canadian codes
+  // (12-digit UPC or 754/755 EAN) over imported EAN-only listings.
+  if (pool.some((s) => s.c.canada)) pool = pool.filter((s) => s.c.canada);
+  if (pool.some((s) => isCanadianCode(s.c.code))) pool = pool.filter((s) => isCanadianCode(s.c.code));
 
   // Best variant (flavour, scent) match first; then one option per code.
   const bestVariant = Math.max(...pool.map((s) => s.variantScore));
@@ -111,7 +130,8 @@ export function pickPackaged(product: Product, candidates: Candidate[]): Package
   const options = [...byCode.values()];
 
   // "found" needs brand + size confirmed; otherwise the associate checks the list.
-  const confirmed = exact.length > 0 && brand.length > 0;
+  // A code from another country is never a sure answer for a Canadian store.
+  const confirmed = exact.length > 0 && brand.length > 0 && isCanadianCode(options[0]?.code ?? { kind: "EAN", value: "" });
   if (options.length === 1 && confirmed) return { kind: "found", option: options[0], source };
   if (options.length <= MAX_CHOICES) return { kind: "choices", options, source };
   return { kind: "none" };
@@ -140,7 +160,14 @@ async function getJson(fetcher: typeof fetch, url: string, headers: Record<strin
   return (await res.json()) as unknown;
 }
 
-type OffProduct = { code?: unknown; product_name?: unknown; brands?: unknown; quantity?: unknown };
+type OffProduct = {
+  code?: unknown;
+  product_name?: unknown;
+  brands?: unknown;
+  quantity?: unknown;
+  countries?: unknown;
+  countries_tags?: unknown;
+};
 
 /** Brands come as "A, B" (classic search) or ["xx:a", "xx:b"] (search service). */
 function offBrands(brands: unknown): string {
@@ -158,7 +185,8 @@ export function parseOff(body: unknown): Candidate[] {
     const name = String(p.product_name ?? "").trim();
     if (!code || !name) return [];
     const size = p.quantity == null || p.quantity === "None" ? "" : String(p.quantity);
-    return [{ code, name, brand: offBrands(p.brands), size, source: "off" as const }];
+    const countries = [p.countries, p.countries_tags].flat().map(String);
+    return [{ code, name, brand: offBrands(p.brands), size, source: "off" as const, canada: countries.includes("en:canada") }];
   });
 }
 
@@ -190,16 +218,19 @@ async function allowOff(deps: Required<LookupDeps>): Promise<boolean> {
   return false;
 }
 
-const OFF_FIELDS = "code,product_name,brands,quantity";
+const OFF_FIELDS = "code,product_name,brands,quantity,countries,countries_tags";
+/** Search-service filter for products sold in Canada. */
+const CANADA_FILTER = ' countries:"en:canada"';
 
 /**
  * Open Food Facts search service (search.openfoodfacts.org): fast, but every word must match,
  * so "General Mills Honey Nut Cheerios" finds nothing while "Honey Nut Cheerios" works.
  */
-async function searchOffService(text: string, deps: Required<LookupDeps>): Promise<Candidate[]> {
-  const q = text.replace(/[^\p{L}\p{N}\s'.]/gu, " ").replace(/\s+/g, " ").trim();
+async function searchOffService(text: string, deps: Required<LookupDeps>, canadaOnly = false): Promise<Candidate[]> {
+  const words = text.replace(/[^\p{L}\p{N}\s'.]/gu, " ").replace(/\s+/g, " ").trim();
   const headers = offHeaders(deps);
-  if (!q || !headers || !(await allowOff(deps))) return [];
+  if (!words || !headers || !(await allowOff(deps))) return [];
+  const q = canadaOnly ? words + CANADA_FILTER : words;
   const params = new URLSearchParams({ q, page_size: String(SERVICE_PAGE_SIZE), fields: OFF_FIELDS });
   return parseOff(await getJson(deps.fetch, `https://search.openfoodfacts.org/search?${params}`, headers, deps.timeoutMs));
 }
@@ -240,11 +271,16 @@ export async function lookupPackaged(product: Product, deps: LookupDeps = {}): P
   let fallback: PackagedMatch = { kind: "none" };
   const withBrand = [product.brand, product.name].filter(Boolean).join(" ");
   const withoutBrand = [product.name, product.variant].filter(Boolean).join(" ");
+  // Products sold in Canada first, then any country (many listings have no country).
+  const texts = withoutBrand !== withBrand ? [withBrand, withoutBrand] : [withBrand];
+  const service = (canadaOnly: boolean): [string, (p: Product, d: Required<LookupDeps>) => Promise<Candidate[]>][] =>
+    texts.map((text) => [
+      `Open Food Facts search service (${canadaOnly ? "Canada" : "all countries"}: ${text === withBrand ? "brand" : "no brand"})`,
+      (_, d) => searchOffService(text, d, canadaOnly),
+    ]);
   const searches: [string, (p: Product, d: Required<LookupDeps>) => Promise<Candidate[]>][] = [
-    ["Open Food Facts search service", (_, d) => searchOffService(withBrand, d)],
-    ...(withoutBrand !== withBrand
-      ? [["Open Food Facts search service (no brand)", (_: Product, d: Required<LookupDeps>) => searchOffService(withoutBrand, d)] as [string, (p: Product, d: Required<LookupDeps>) => Promise<Candidate[]>]]
-      : []),
+    ...service(true),
+    ...service(false),
     ["Open Food Facts classic search", searchOffClassic],
     ["UPCitemdb", searchUpcItemDb],
   ];

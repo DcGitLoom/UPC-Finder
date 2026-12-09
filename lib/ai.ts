@@ -11,9 +11,11 @@ import { z } from "zod";
  * The retailer name appears only in PROMPT, which is sent to the AI from the
  * server and never shown to users.
  */
-export const PROMPT = `Identify the retail product in this photo as sold at Walmart.
-If it is fresh produce, return its common name and whether it is organic.
+export const PROMPT = `Identify the retail product in this photo as sold at Walmart Canada (a store in Saskatoon, Saskatchewan).
+If it is fresh produce, return its common English name and whether it is organic.
 Otherwise, read the brand, product name, size and variant from the package.
+Canadian packages are often bilingual: use the English words only.
+Give the size as printed, metric first (for example "284 mL" or "400 g").
 Reply only with JSON:
 {"type": "produce" | "packaged", "name": "", "brand": "",
  "size": "", "variant": "", "organic": true | false,

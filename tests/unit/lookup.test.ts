@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Product } from "@/lib/ai";
-import { lookupPackaged, offUserAgent, parseOff, parseUpcItemDb, pickPackaged, type Candidate } from "@/lib/lookup";
+import { isCanadianCode, lookupPackaged, offUserAgent, parseOff, parseUpcItemDb, pickPackaged, type Candidate } from "@/lib/lookup";
 
 const product = (p: Partial<Product>): Product => ({
   type: "packaged",
@@ -103,6 +103,21 @@ describe("pickPackaged", () => {
     expect(pickPackaged(grilledCheese, [big]).kind).toBe("none");
   });
 
+  it("prefers a listing sold in Canada", () => {
+    const us = { ...CHEERIOS[0], size: "430 g" };
+    const ca = { ...CHEERIOS[2], canada: true };
+    const r = pickPackaged(product({ brand: "General Mills", name: "Honey Nut Cheerios", size: "430 g" }), [us, ca]);
+    expect(r.kind === "found" && r.option.code.value).toBe("065633132948");
+  });
+
+  it("never gives a sure answer with a code from another country", () => {
+    const austrian = cand("9005281000123", "Campbell's Tomato Soup", "Campbell's", "284 ml");
+    const r = pickPackaged(product({ brand: "Campbell's", name: "Tomato Soup", size: "284 mL" }), [austrian]);
+    expect(r.kind).toBe("choices");
+    const canadianEan = cand("7541234567891", "Sample Crackers", "Sample", "200 g");
+    expect(isCanadianCode(canadianEan.code)).toBe(true);
+  });
+
   it("only gives a list (never 'found') when no brand was read", () => {
     const r = pickPackaged(product({ name: "Honey Nut Cheerios", size: "10.8 oz" }), CHEERIOS);
     expect(r.kind).toBe("choices");
@@ -118,7 +133,7 @@ describe("parsing database replies", () => {
   it("reads both Open Food Facts formats and drops bad codes", () => {
     const classic = { products: [{ code: "0016000124790", product_name: "Honey Nut Cheerios", brands: "General Mills", quantity: "10.8 oz" }, { code: "0016000124791", product_name: "Bad check digit" }] };
     const service = { hits: [{ code: "0013000004664", product_name: "Heinz tomato ketchup", brands: ["xx:heinz"], quantity: "38 oz" }, { code: "0711844530119", product_name: "No size", brands: ["xx:heinz"], quantity: "None" }] };
-    expect(parseOff(classic)).toEqual([{ code: { kind: "UPC", value: "016000124790" }, name: "Honey Nut Cheerios", brand: "General Mills", size: "10.8 oz", source: "off" }]);
+    expect(parseOff(classic)).toEqual([{ code: { kind: "UPC", value: "016000124790" }, name: "Honey Nut Cheerios", brand: "General Mills", size: "10.8 oz", source: "off", canada: false }]);
     expect(parseOff(service).map((c) => [c.brand, c.size])).toEqual([["heinz", "38 oz"], ["heinz", ""]]);
     expect(parseOff({ nonsense: true })).toEqual([]);
   });
@@ -157,12 +172,19 @@ describe("lookupPackaged", () => {
     expect(urls.map((u) => u.hostname)).toEqual([
       "search.openfoodfacts.org",
       "search.openfoodfacts.org",
+      "search.openfoodfacts.org",
+      "search.openfoodfacts.org",
       "world.openfoodfacts.org",
       "api.upcitemdb.com",
     ]);
-    // The search service needs every word to match: second try leaves the brand out.
-    expect(urls[0].searchParams.get("q")).toBe("General Mills Honey Nut Cheerios");
-    expect(urls[1].searchParams.get("q")).toBe("Honey Nut Cheerios");
+    // Products sold in Canada first, then any country. The search service needs
+    // every word to match, so each round also tries without the brand.
+    expect(urls.slice(0, 4).map((u) => u.searchParams.get("q"))).toEqual([
+      'General Mills Honey Nut Cheerios countries:"en:canada"',
+      'Honey Nut Cheerios countries:"en:canada"',
+      "General Mills Honey Nut Cheerios",
+      "Honey Nut Cheerios",
+    ]);
   });
 
   it("retries a 503 once", async () => {
