@@ -39,7 +39,7 @@ export type LookupDeps = {
 
 const MAX_CHOICES = 4;
 const TIMEOUT_MS = 6000;
-const PAGE_SIZE = 20;
+const BRAND_PAGE_SIZE = 200;
 const SERVICE_PAGE_SIZE = 100;
 const RETRY_WAIT_MS = 1500;
 const NAME_COVERAGE = 0.75;
@@ -239,19 +239,26 @@ async function searchOffService(text: string, deps: Required<LookupDeps>, canada
   return parseOff(await getJson(deps.fetch, `https://search.openfoodfacts.org/search?${params}`, headers, deps.timeoutMs));
 }
 
-/** Open Food Facts classic search: slower, sometimes finds what the service doesn't. */
-async function searchOffClassic(product: Product, deps: Required<LookupDeps>): Promise<Candidate[]> {
+/** Open Food Facts brand tag: "Campbell's" -> "campbell-s", "Great Value" -> "great-value". */
+export function brandTag(brand: string): string {
+  return brand
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+}
+
+/**
+ * Every Canadian listing of the brand. Finds listings the word search misses (not yet
+ * indexed, or named with other words). The classic word search now needs an account.
+ */
+async function searchOffBrand(product: Product, deps: Required<LookupDeps>): Promise<Candidate[]> {
+  const tag = brandTag(product.brand);
   const headers = offHeaders(deps);
-  if (!headers || !(await allowOff(deps))) return [];
-  const params = new URLSearchParams({
-    search_terms: searchText(product),
-    search_simple: "1",
-    action: "process",
-    json: "1",
-    page_size: String(PAGE_SIZE),
-    fields: OFF_FIELDS,
-  });
-  return parseOff(await getJson(deps.fetch, `https://world.openfoodfacts.org/cgi/search.pl?${params}`, headers, deps.timeoutMs));
+  if (!tag || !headers || !(await allowOff(deps))) return [];
+  const params = new URLSearchParams({ brands_tags: tag, countries_tags: "en:canada", page_size: String(BRAND_PAGE_SIZE), fields: OFF_FIELDS });
+  return parseOff(await getJson(deps.fetch, `https://world.openfoodfacts.org/api/v2/search?${params}`, headers, deps.timeoutMs));
 }
 
 async function searchUpcItemDb(product: Product, deps: Required<LookupDeps>): Promise<Candidate[]> {
@@ -288,7 +295,7 @@ export async function lookupPackaged(product: Product, deps: LookupDeps = {}): P
   const searches: [string, (p: Product, d: Required<LookupDeps>) => Promise<Candidate[]>][] = [
     ...service(true),
     ...service(false),
-    ["Open Food Facts classic search", searchOffClassic],
+    ["Open Food Facts brand list (Canada)", searchOffBrand],
     ["UPCitemdb", searchUpcItemDb],
   ];
   for (const [db, search] of searches) {

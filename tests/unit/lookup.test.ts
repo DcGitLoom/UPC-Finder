@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import type { Product } from "@/lib/ai";
-import { isCanadianCode, lookupPackaged, offUserAgent, parseOff, parseUpcItemDb, pickPackaged, type Candidate } from "@/lib/lookup";
+import { brandTag, isCanadianCode, lookupPackaged, offUserAgent, parseOff, parseUpcItemDb, pickPackaged, type Candidate } from "@/lib/lookup";
 
 const product = (p: Partial<Product>): Product => ({
   type: "packaged",
@@ -24,6 +24,15 @@ const CHEERIOS = [
   cand("0016000169685", "Honey Nut Cheerios", "General Mills", "18.8 oz"),
   cand("0065633132948", "Honey Nut Cheerios", "General Mills", "430 g"),
 ];
+
+describe("brandTag", () => {
+  it("matches Open Food Facts brand tags", () => {
+    expect(brandTag("Campbell's")).toBe("campbell-s");
+    expect(brandTag("Great Value")).toBe("great-value");
+    expect(brandTag("Nestlé")).toBe("nestle");
+    expect(brandTag("  ")).toBe("");
+  });
+});
 
 describe("pickPackaged", () => {
   it("accepts a listing without the AI's category name when brand, flavour and size match", () => {
@@ -191,7 +200,7 @@ describe("lookupPackaged", () => {
     expect(offUserAgent({})).toBeNull();
   });
 
-  it("falls back to the classic search, then UPCitemdb", async () => {
+  it("falls back to the brand list, then UPCitemdb", async () => {
     const fetch = vi.fn(async (url: string) => {
       if (url.includes("search.openfoodfacts.org")) return json({}, 500);
       if (url.includes("world.openfoodfacts.org")) return json({ products: [] });
