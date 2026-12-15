@@ -25,6 +25,7 @@ Phased build plan, accuracy safeguards and rollout checklist: `docs/BUILD_PLAN.m
 - `npm run eval`: run the 30-photo accuracy check (added in Phase 3)
 - `npm run lint`
 - `node scripts/update-plu.mjs`: refresh `data/plu.json` from the official IFPS PLU list
+- `node scripts/update-off-canada.mjs`: rebuild `data/off-canada.tsv.gz` (every product sold in Canada, from the free Open Food Facts export). GitHub Actions runs it every Monday (`.github/workflows/update-products.yml`) and commits the result, which redeploys the app
 
 ## Env vars (server only unless marked public)
 

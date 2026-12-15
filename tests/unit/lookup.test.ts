@@ -187,12 +187,14 @@ describe("parsing database replies", () => {
 describe("lookupPackaged", () => {
   const cheerios = product({ brand: "General Mills", name: "Honey Nut Cheerios", size: "10.8 oz" });
   const env = { OFF_CONTACT_EMAIL: "owner@example.com" };
+  // These tests are about the online databases: no local product list.
+  const noLocal = async () => [];
   const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
   const offHit = { hits: [{ code: "0016000124790", product_name: "Honey Nut Cheerios", brands: ["xx:general-mills"], quantity: "10.8 oz" }] };
 
   it("sends the custom User-Agent with the contact email", async () => {
     const fetch = vi.fn(async () => json(offHit));
-    const r = await lookupPackaged(cheerios, { fetch, env, timeoutMs: 1000 });
+    const r = await lookupPackaged(cheerios, { fetch, env, timeoutMs: 1000, local: noLocal });
     expect(r.kind).toBe("found");
     const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
     expect(url).toMatch(/^https:\/\/search\.openfoodfacts\.org\/search\?/);
@@ -206,7 +208,7 @@ describe("lookupPackaged", () => {
       if (url.includes("world.openfoodfacts.org")) return json({ products: [] });
       return json({ items: [{ upc: "016000124790", title: "General Mills Honey Nut Cheerios Cereal", brand: "General Mills", size: "10.8 oz" }] });
     });
-    const r = await lookupPackaged(cheerios, { fetch: fetch as unknown as typeof globalThis.fetch, env, timeoutMs: 1000 });
+    const r = await lookupPackaged(cheerios, { fetch: fetch as unknown as typeof globalThis.fetch, env, timeoutMs: 1000, local: noLocal });
     expect(r).toMatchObject({ kind: "found", source: "upcitemdb" });
     const urls = fetch.mock.calls.map(([u]) => new URL(u));
     expect(urls.map((u) => u.hostname)).toEqual([
@@ -234,14 +236,14 @@ describe("lookupPackaged", () => {
         : json({ hits: [] }),
     );
     const chips = product({ brand: "Pringles", name: "Potato Chips", variant: "BBQ", size: "203 g" });
-    const r = await lookupPackaged(chips, { fetch: fetch as unknown as typeof globalThis.fetch, env, timeoutMs: 1000 });
+    const r = await lookupPackaged(chips, { fetch: fetch as unknown as typeof globalThis.fetch, env, timeoutMs: 1000, local: noLocal });
     expect(r).toMatchObject({ kind: "found", option: { code: { value: "064100124028" } } });
     expect(new URL(fetch.mock.calls.at(-1)![0]).searchParams.get("q")).toBe('Pringles BBQ countries:"en:canada"');
   });
 
   it("retries a 503 once", async () => {
     const fetch = vi.fn().mockResolvedValueOnce(json({}, 503)).mockResolvedValueOnce(json(offHit));
-    const r = await lookupPackaged(cheerios, { fetch, env, timeoutMs: 1000 });
+    const r = await lookupPackaged(cheerios, { fetch, env, timeoutMs: 1000, local: noLocal });
     expect(r.kind).toBe("found");
     expect(fetch).toHaveBeenCalledTimes(2);
   });
@@ -250,7 +252,7 @@ describe("lookupPackaged", () => {
     const fetch = vi.fn(async () => json({ items: [] }));
     const allowSearch = vi.fn(async (db: string) => db !== "upcitemdb");
     const errors = vi.spyOn(console, "error").mockImplementation(() => {});
-    const r = await lookupPackaged(cheerios, { fetch, env: {}, allowSearch, timeoutMs: 1000 });
+    const r = await lookupPackaged(cheerios, { fetch, env: {}, allowSearch, timeoutMs: 1000, local: noLocal });
     expect(r.kind).toBe("none");
     expect(fetch).not.toHaveBeenCalled(); // no OFF without email; UPCitemdb over its limit
     errors.mockRestore();
@@ -261,7 +263,7 @@ describe("lookupPackaged", () => {
     const fetch = vi.fn(async () => {
       throw new Error("network down");
     });
-    expect((await lookupPackaged(cheerios, { fetch, env, timeoutMs: 1000 })).kind).toBe("none");
+    expect((await lookupPackaged(cheerios, { fetch, env, timeoutMs: 1000, local: noLocal })).kind).toBe("none");
     warn.mockRestore();
   });
 });

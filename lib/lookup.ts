@@ -2,6 +2,7 @@ import "server-only";
 import type { Product } from "./ai";
 import { toShelfCode, type ShelfCode } from "./gtin";
 import { tokens } from "./plu";
+import { searchLocal } from "./local-db";
 import { parseSize, sizesMatch } from "./sizes";
 
 /*
@@ -35,6 +36,8 @@ export type LookupDeps = {
   allowSearch?: (db: Source) => Promise<boolean>;
   env?: Record<string, string | undefined>;
   timeoutMs?: number;
+  /** Our own copy of the Canadian products (lib/local-db.ts); searched first. */
+  local?: (product: Product) => Promise<Candidate[]>;
 };
 
 const MAX_CHOICES = 4;
@@ -278,8 +281,18 @@ export async function lookupPackaged(product: Product, deps: LookupDeps = {}): P
     allowSearch: deps.allowSearch ?? (async () => true),
     env: deps.env ?? process.env,
     timeoutMs: deps.timeoutMs ?? TIMEOUT_MS,
+    local: deps.local ?? searchLocal,
   };
   let fallback: PackagedMatch = { kind: "none" };
+  // 1. Our own copy of every Canadian product: instant, never busy.
+  try {
+    const match = pickPackaged(product, await full.local(product));
+    if (match.kind === "found") return match;
+    if (match.kind === "choices") fallback = match;
+  } catch (e) {
+    console.warn(`[lookup] local product list failed: ${e instanceof Error ? e.message : "unknown"}`);
+  }
+  // 2. The online databases, for products added since the last weekly update.
   const withBrand = [product.brand, product.name].filter(Boolean).join(" ");
   const withoutBrand = [product.name, product.variant].filter(Boolean).join(" ");
   // Products sold in Canada first, then any country (many listings have no country).

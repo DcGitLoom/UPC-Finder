@@ -1,0 +1,43 @@
+# Every week: rebuild data/off-canada.tsv.gz (all products sold in Canada, from the
+# free Open Food Facts export) and commit it if anything changed. The push to main
+# makes Vercel deploy the app with the new list. Free: a public-data download and
+# a few minutes of GitHub Actions time.
+name: Update product list
+
+on:
+  schedule:
+    - cron: "17 9 * * 1" # Mondays 09:17 UTC (3:17 am in Saskatoon)
+  workflow_dispatch: # "Run workflow" button on the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:
+  group: update-products
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Rebuild the Canadian product list
+        run: node scripts/update-off-canada.mjs
+
+      - name: Commit if it changed
+        run: |
+          if git diff --quiet -- data/off-canada.tsv.gz; then
+            echo "No changes this week."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data/off-canada.tsv.gz
+          git commit -m "Weekly product list update"
+          git push

@@ -34,6 +34,10 @@ const nextConfig: NextConfig = {
   cacheComponents: true,
   partialPrefetching: true,
   poweredByHeader: false,
+  // The scan route reads the Canadian product list at runtime (lib/local-db.ts).
+  outputFileTracingIncludes: {
+    "/api/scan": ["./data/off-canada.tsv.gz"],
+  },
   turbopack: {
     rules: {
       "*.css": {
